@@ -46,7 +46,11 @@ function findLatestFileByNamePart_(folder, namePart) {
   var best = null;
   while (it.hasNext()) {
     var f = it.next();
-    if (f.getName().indexOf(namePart) !== -1) {
+    var name = f.getName();
+    // "~$〇〇.xlsx" はExcelでファイルを開いている間に作られるロックファイル（中身は数百バイトのダミー）。
+    // ファイル名に対象の文字列を含み、かつ本体より更新日時が新しくなりがちなので誤検出しないよう除外する。
+    if (name.indexOf('~$') === 0) continue;
+    if (name.indexOf(namePart) !== -1) {
       if (!best || f.getLastUpdated() > best.getLastUpdated()) best = f;
     }
   }
@@ -60,14 +64,19 @@ function getOrCreateImportArchiveFolder_(parentFolder) {
   return parentFolder.createFolder(name).getId();
 }
 
+// Drive.Files.copy({convert:true}) は大きい・シート数の多いxlsx（本締めデータ等）で
+// "Conversion of the uploaded content to the requested output type is not supported."
+// というエラーになることがある。Files.insert（ファイルの中身を新規アップロードしつつ変換）の方が
+// 安定するため、コピーではなくBlobの再アップロードで変換する。
 function convertXlsxToSheet_(file, destFolderId) {
   var resource = {
     title: '【変換】' + file.getName() + '_' + Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd_HHmmss'),
     mimeType: MimeType.GOOGLE_SHEETS,
     parents: [{ id: destFolderId }]
   };
-  var copied = Drive.Files.copy(resource, file.getId(), { convert: true });
-  return SpreadsheetApp.openById(copied.id);
+  var blob = file.getBlob();
+  var converted = Drive.Files.insert(resource, blob, { convert: true });
+  return SpreadsheetApp.openById(converted.id);
 }
 
 function ensureStoreRow_(storeMasterRows, name) {

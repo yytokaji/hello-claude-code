@@ -24,7 +24,7 @@ var ACCOUNT_LABELS = {
   sales: '売上高',
   mfgCost: '製造原価',
   laborCost: '労務費',
-  officeCost: '事務消耗品費',
+  officeCost: '事務・消耗品費',
   opProfit: '営業損益'
 };
 
