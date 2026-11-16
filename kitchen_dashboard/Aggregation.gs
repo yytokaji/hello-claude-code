@@ -6,14 +6,14 @@
 // ここでは使わずに doGet のたびに毎回組み立てる（readAllRows 自体がリクエスト内キャッシュを持つため、
 // 1リクエスト内で何度呼んでも実質的なコストは小さい）。
 function buildBootstrapData() {
-  var stores = readAllRows('StoreMaster');
+  // 課分類・看多機マスタに登録がなく「未分類」のままの店舗は表示・集計の対象外とする
+  var stores = readAllRows('StoreMaster').filter(function (s) { return s.ka !== '未分類'; });
   var facts = readAllRows('FactData');
   var logs = readAllRows('ImportLog');
 
   var factsByStore = {};
   facts.forEach(function (r) {
-    if (!r.isFinal) return;
-    if (Number(r.salesActual) < SALES_FLOOR) return;
+    if (!isAnalyzableFactRow_(r)) return;
     if (!factsByStore[r.storeName]) factsByStore[r.storeName] = [];
     factsByStore[r.storeName].push([
       Number(r.salesActual), Number(r.mfgCostActual), Number(r.laborCostActual),
@@ -37,7 +37,9 @@ function buildBootstrapData() {
 
   var result = {
     data: data,
-    years: YEARS, ftypes: FTYPES, kaList: KA_LIST, monthsAll: MONTHS_ALL, kaColor: KA_COLOR,
+    years: YEARS, ftypes: FTYPES,
+    kaList: KA_LIST.filter(function (k) { return k !== '未分類'; }),
+    monthsAll: MONTHS_ALL, kaColor: KA_COLOR,
     lastImport: lastImport ? { importedAt: lastImport.importedAt, summary: lastImport.summary, warnings: lastImport.warnings } : null
   };
   return result;

@@ -5,7 +5,7 @@
 
 function computeForecastsForStore(storeName) {
   var facts = readAllRows('FactData').filter(function (r) {
-    return r.storeName === storeName && r.isFinal && Number(r.salesActual) >= SALES_FLOOR;
+    return r.storeName === storeName && isAnalyzableFactRow_(r);
   });
   facts.sort(function (a, b) { return (a.calYear - b.calYear) || (a.calMonth - b.calMonth); });
 

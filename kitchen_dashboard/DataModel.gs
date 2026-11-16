@@ -40,6 +40,17 @@ function monthInfo_(fiscalYear, monthLabel) {
   return { calYear: isFirstHalf ? fiscalYear : fiscalYear + 1, calMonth: monthNum };
 }
 
+// FactDataの1行が分析対象として有効かどうかの共通判定（Aggregation.gs / Forecast.gs で共用）。
+// ・本締め未確定の月は除外
+// ・売上がSALES_FLOOR未満の月は除外（開業前・休止月などのノイズ）
+// ・製造原価または労務費が0以下の月は異常値として散布図・各種集計・予測のいずれからも除外
+function isAnalyzableFactRow_(r) {
+  return r.isFinal
+    && Number(r.salesActual) >= SALES_FLOOR
+    && Number(r.mfgCostActual) > 0
+    && Number(r.laborCostActual) > 0;
+}
+
 function getRequiredProperty_(key) {
   var v = PropertiesService.getScriptProperties().getProperty(key);
   if (!v) throw new Error('スクリプトプロパティ "' + key + '" が未設定です。Setup.gs の setup() を実行してください。');
