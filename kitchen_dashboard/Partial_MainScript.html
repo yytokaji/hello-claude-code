@@ -1,0 +1,812 @@
+<script>
+// kitchen_scatter.html の既存ロジックを移植。DATA等はハードコード配列ではなく、
+// サーバーから渡された BOOT (buildBootstrapData() の結果) を参照する点のみが変更点。
+const COLORS=['#1f77b4','#ff7f0e','#2ca02c','#d62728','#9467bd','#8c564b','#e377c2','#7f7f7f','#bcbd22','#17becf','#aec7e8','#ffbb78','#98df8a','#ff9896','#c5b0d5','#c49c94','#f7b6d2','#c7c7c7','#dbdb8d','#9edae5','#393b79','#637939','#8c6d31','#843c39','#7b4173','#3182bd','#e6550d','#31a354','#756bb1','#636363','#6baed6','#fd8d3c','#74c476','#9e9ac8','#969696','#9ecae1','#fdae6b','#a1d99b','#bcbddc','#bdbdbd','#c6dbef'];
+const YEARS=BOOT.years;
+const FTYPES=BOOT.ftypes;
+const KA_LIST=BOOT.kaList;
+const MONTHS_ALL=BOOT.monthsAll;
+const KA_COLOR=BOOT.kaColor;
+const DATA=BOOT.data;
+// p配列: [0=売上, 1=製造原価, 2=労務費, 3=年度, 4=月, 5=事務消耗品費, 6=営業損益, 7..11=各予算値]
+const MODE_IDX={cost:1,labor:2,jimu:5};
+const MODE_LABEL={cost:'製造原価',labor:'労務費',jimu:'事務消耗品費'};
+const MODE_RATE={cost:'原価率',labor:'労務費率',jimu:'事務消耗品費率'};
+const XMAX={cost:2200,labor:1700,jimu:400};
+const XMAX_YEAR={cost:26000,labor:20000,jimu:5000};
+const TH_STYLE='position:sticky;top:0;background:#f0f0f0;padding:6px 10px;text-align:right;border-bottom:2px solid #ccc;white-space:nowrap;font-size:12px;';
+const TH_LSTYLE='position:sticky;top:0;background:#f0f0f0;padding:6px 10px;text-align:left;border-bottom:2px solid #ccc;white-space:nowrap;font-size:12px;';
+const TD='padding:5px 10px;border-bottom:1px solid #eee;text-align:right;';
+const TD_L='padding:5px 10px;border-bottom:1px solid #eee;text-align:left;';
+
+let mode='cost', chart=null, granularity='month';
+let currentReg={cost:null,labor:null,jimu:null};
+const selectedStores=new Set(DATA.map(d=>d.n));
+const selectedYears=new Set(YEARS);
+const checkedFtypes=new Set(); // チェックなし=全店表示
+const selectedMonths=new Set(MONTHS_ALL); // 全月選択
+const selectedKa=new Set(KA_LIST); // 全課選択
+
+// ---------- 粒度切替 ----------
+function setGranularity(g){
+  granularity=g;
+  document.getElementById('granBtn_month').className=g==='month'?'year-btn on':'year-btn';
+  document.getElementById('granBtn_year').className=g==='year'?'year-btn on':'year-btn';
+  onFilterChange();
+}
+
+// 年度合計を計算（store×年度ごとにsum）
+function getAnnualData(){
+  const map={};
+  DATA.forEach(d=>{
+    if(!storeVisible(d)) return;
+    d.p.filter(p=>selectedYears.has(p[3])&&selectedMonths.has(p[4])).forEach(p=>{
+      const key=d.n+'__'+p[3];
+      if(!map[key]) map[key]={n:d.n,f:d.f,k:d.k,yr:p[3],s:0,c:0,l:0,j:0,op:0};
+      map[key].s+=p[0]; map[key].c+=p[1]; map[key].l+=p[2]; map[key].j+=p[5]; map[key].op+=(p[6]||0);
+    });
+  });
+  return Object.values(map);
+}
+
+// 近似値用年度合計（店舗チェック・課は無視）
+function getAnnualRegPoints(){
+  const map={};
+  DATA.forEach(d=>{
+    if(!regMatch(d)) return;
+    d.p.filter(p=>selectedYears.has(p[3])&&selectedMonths.has(p[4])).forEach(p=>{
+      const key=d.n+'__'+p[3];
+      if(!map[key]) map[key]={s:0,c:0,l:0,j:0};
+      map[key].s+=p[0]; map[key].c+=p[1]; map[key].l+=p[2]; map[key].j+=p[5];
+    });
+  });
+  return Object.values(map);
+}
+
+// ---------- 回帰計算 ----------
+function calcRegression(xArr,yArr){
+  const n=xArr.length; if(n<2)return null;
+  const sx=xArr.reduce((a,b)=>a+b,0),sy=yArr.reduce((a,b)=>a+b,0);
+  const sxy=xArr.reduce((a,b,i)=>a+b*yArr[i],0),sxx=xArr.reduce((a,b)=>a+b*b,0);
+  const denom=n*sxx-sx*sx; if(denom===0)return null;
+  const slope=(n*sxy-sx*sy)/denom;
+  const intercept=(sy-slope*sx)/n;
+  const yMean=sy/n;
+  const ssTot=yArr.reduce((a,b)=>a+(b-yMean)**2,0);
+  const ssRes=yArr.reduce((a,b,i)=>a+(b-(slope*xArr[i]+intercept))**2,0);
+  const r2=ssTot>0?1-ssRes/ssTot:0, r=Math.sign(slope)*Math.sqrt(Math.max(0,r2));
+  return{slope,intercept,r2,r};
+}
+
+// 近似値用：年度＋施設種別フィルター（店舗チェックは無視）
+function getRegPoints(){
+  if(granularity==='year'){
+    return getAnnualRegPoints().map(a=>[a.s,a.c,a.l,0,null,a.j]);
+  }
+  const pts=[];
+  DATA.forEach(d=>{
+    if(!regMatch(d)) return;
+    d.p.filter(p=>selectedYears.has(p[3])&&selectedMonths.has(p[4])).forEach(p=>pts.push(p));
+  });
+  return pts;
+}
+
+// 施設種別フィルター判定
+// チェックした種別をすべて持ち、かつチェックしていない種別を持たない店舗のみ表示
+// 未チェック時は全店表示
+function facilityMatch(d){
+  if(checkedFtypes.size===0) return true;
+  if(![...checkedFtypes].every(f=>d.f.includes(f))) return false;
+  const unchecked=FTYPES.filter(f=>!checkedFtypes.has(f));
+  return !unchecked.some(f=>d.f.includes(f));
+}
+
+// 店舗表示判定（店舗チェック＋課＋施設種別）
+function storeVisible(d){
+  return selectedStores.has(d.n) && selectedKa.has(d.k) && facilityMatch(d);
+}
+
+// 近似値対象判定（施設種別・年度のみ、課フィルターは無視）
+function regMatch(d){
+  return facilityMatch(d);
+}
+
+// ---------- UI構築 ----------
+function buildMonthBtns(){
+  const el=document.getElementById('monthBtns');
+  MONTHS_ALL.forEach(m=>{
+    const b=document.createElement('button');
+    b.className='year-btn on'; b.textContent=m; b.id='mb_'+m;
+    b.onclick=()=>{
+      selectedMonths.has(m)?(selectedMonths.delete(m),b.className='year-btn'):(selectedMonths.add(m),b.className='year-btn on');
+      onFilterChange();
+    };
+    el.appendChild(b);
+  });
+}
+function selectAllMonths(){MONTHS_ALL.forEach(m=>{selectedMonths.add(m);const b=document.getElementById('mb_'+m);if(b)b.className='year-btn on';});onFilterChange();}
+function clearAllMonths(){MONTHS_ALL.forEach(m=>{selectedMonths.delete(m);const b=document.getElementById('mb_'+m);if(b)b.className='year-btn';});onFilterChange();}
+
+// フィルター変更時の共通処理（散布図＋現在のタブを更新）
+function onFilterChange(){
+  rebuildChart();
+  const activeTab=document.querySelector('.tab.active');
+  if(!activeTab) return;
+  const label=activeTab.textContent.trim();
+  if(label==='月次データ') renderMonthly();
+  else if(label==='ランキング') renderRanking();
+  else if(label==='ダッシュボード'){ if(typeof renderDashboardHome==='function') renderDashboardHome(); }
+  else if(['季節性','経年トレンド','予実比較','バブル','費用構成'].includes(label)){
+    if(currentExtraMode) renderExtra(currentExtraMode);
+  }
+}
+
+function buildKaList(){
+  const el=document.getElementById('kaList');
+  KA_LIST.forEach(ka=>{
+    const div=document.createElement('div'); div.className='ftype-item';
+    div.innerHTML=`<input type="checkbox" id="ka_${ka}" checked onchange="toggleKa('${ka}',this.checked)"><label class="ftype-label" for="ka_${ka}" style="color:${KA_COLOR[ka]||'#888'};font-weight:600">${ka}</label>`;
+    el.appendChild(div);
+  });
+}
+
+function toggleKa(ka,checked){
+  checked?selectedKa.add(ka):selectedKa.delete(ka);
+  onFilterChange();
+}
+
+function buildYearBtns(){
+  const el=document.getElementById('yearBtns');
+  YEARS.forEach(y=>{
+    const b=document.createElement('button');
+    b.className='year-btn on'; b.textContent=y+'年度'; b.id='yb'+y;
+    b.onclick=()=>{selectedYears.has(y)?(selectedYears.delete(y),b.className='year-btn'):(selectedYears.add(y),b.className='year-btn on');onFilterChange();};
+    el.appendChild(b);
+  });
+}
+
+function buildFtypeList(){
+  const el=document.getElementById('ftypeList');
+  FTYPES.forEach(f=>{
+    const div=document.createElement('div'); div.className='ftype-item';
+    div.innerHTML=`<input type="checkbox" id="ft_${f}" onchange="toggleFtype('${f}',this.checked)"><label class="ftype-label" for="ft_${f}">${f}</label>`;
+    el.appendChild(div);
+  });
+}
+
+function toggleFtype(f,checked){
+  checked?checkedFtypes.add(f):checkedFtypes.delete(f);
+  onFilterChange();
+}
+
+function buildStoreList(){
+  const el=document.getElementById('storeList');
+  DATA.forEach((d,i)=>{
+    const div=document.createElement('div'); div.className='store-item';
+    const shape=d.f.includes('看多機')?'▲':'●';
+    const kaColor=KA_COLOR[d.k]||'#888';
+    div.innerHTML=`<input type="checkbox" id="cb${i}" checked onchange="toggleStore('${d.n}',this.checked)"><span class="color-dot" style="background:${COLORS[i%COLORS.length]}"></span><label class="store-label" for="cb${i}">${shape} <span style="color:${kaColor};font-size:10px">[${d.k}]</span> ${d.n}</label>`;
+    el.appendChild(div);
+  });
+}
+
+function toggleStore(name,checked){checked?selectedStores.add(name):selectedStores.delete(name);onFilterChange();}
+function selectAll(){DATA.forEach((_,i)=>{selectedStores.add(DATA[i].n);document.getElementById('cb'+i).checked=true;});onFilterChange();}
+function clearAll(){DATA.forEach((_,i)=>{selectedStores.delete(DATA[i].n);document.getElementById('cb'+i).checked=false;});onFilterChange();}
+
+// ---------- チャート構築 ----------
+function buildDatasets(){
+  const idx=MODE_IDX[mode];
+  if(granularity==='year'){
+    const annual=getAnnualData();
+    const storeMap={};
+    DATA.forEach((d,i)=>storeMap[d.n]=i);
+    const storeAnnual={};
+    annual.forEach(a=>{
+      if(!storeAnnual[a.n]) storeAnnual[a.n]=[];
+      storeAnnual[a.n].push(a);
+    });
+    return Object.entries(storeAnnual).map(([name,pts])=>{
+      const ci=storeMap[name]??0;
+      const d=DATA.find(d=>d.n===name);
+      const hasKanta=d?d.f.includes('看多機'):false;
+      const costIdx={cost:'c',labor:'l',jimu:'j'}[mode];
+      return{
+        label:name,_ka:pts[0].k,
+        data:pts.map(a=>({x:a[costIdx],y:a.s,yr:a.yr,f:a.f,k:a.k,isAnnual:true})),
+        backgroundColor:COLORS[ci%COLORS.length]+'BB',
+        pointStyle:hasKanta?'triangle':'circle',
+        pointRadius:hasKanta?6:5,
+        pointHoverRadius:8,
+        showLine:false
+      };
+    });
+  }
+  return DATA.filter(d=>storeVisible(d)).map((d,i)=>{
+    const ci=DATA.indexOf(d);
+    const pts=d.p.filter(p=>selectedYears.has(p[3])&&selectedMonths.has(p[4]));
+    const hasKanta=d.f.includes('看多機');
+    return{
+      label:d.n,
+      _ka:d.k,
+      data:pts.map(p=>({x:p[idx],y:p[0],m:p[4],yr:p[3],f:d.f,k:d.k})),
+      backgroundColor:COLORS[ci%COLORS.length]+'BB',
+      pointStyle:hasKanta?'triangle':'circle',
+      pointRadius:hasKanta?4:3,
+      pointHoverRadius:6,
+      showLine:false
+    };
+  });
+}
+
+function regLine(reg){
+  if(!reg)return null;
+  const inv=1/reg.slope, invI=-reg.intercept/reg.slope;
+  const xmax=granularity==='year'?XMAX_YEAR[mode]:XMAX[mode];
+  const pts=[];
+  for(let x=0;x<=xmax;x+=Math.max(1,Math.round(xmax/200))) pts.push({x,y:Math.round(inv*x+invI)});
+  return{label:'回帰直線',type:'line',data:pts,borderColor:'#111',borderWidth:2,
+    borderDash:[6,4],pointRadius:0,pointHoverRadius:6,pointHoverBackgroundColor:'#111',fill:false,tension:0};
+}
+
+function buildStats(reg){
+  const r=reg?reg.r.toFixed(3):'-', r2=reg?reg.r2.toFixed(3):'-';
+  const lbl=MODE_LABEL[mode];
+  const eq=reg?`売上 = ${(1/reg.slope).toFixed(2)} × ${lbl} ${reg.intercept>=0?'−':'+'} ${Math.abs(Math.round(-reg.intercept/reg.slope)).toLocaleString()}`:'データなし';
+  const yrs=[...selectedYears].sort().join('・')+'年度';
+  const ftStr=checkedFtypes.size>0?` [${[...checkedFtypes].join('・')}]`:'';
+  const kaStr=selectedKa.size<KA_LIST.length?` ${[...selectedKa].sort().join('・')}`:'';
+  const total=getRegPoints().length;
+  document.getElementById('statsRow').innerHTML=`
+    <div class="stat-box"><div class="stat-label">相関係数 (r)</div><div class="stat-val">${r}</div></div>
+    <div class="stat-box"><div class="stat-label">決定係数 (R²)</div><div class="stat-val">${r2}</div></div>
+    <div class="stat-box"><div class="stat-label">回帰式（${yrs}${kaStr}${ftStr}）</div><div class="stat-val" style="font-size:12px">${eq}</div></div>
+    <div class="stat-box"><div class="stat-label">対象データ数</div><div class="stat-val">${total.toLocaleString()}件</div></div>`;
+}
+
+function rebuildChart(){
+  const pts=getRegPoints();
+  const sales=pts.map(p=>p[0]);
+  ['cost','labor','jimu'].forEach(m=>{
+    currentReg[m]=calcRegression(sales, pts.map(p=>p[MODE_IDX[m]]));
+  });
+
+  const reg=currentReg[mode];
+  const ds=buildDatasets();
+  const rl=regLine(reg); if(rl)ds.push(rl);
+  const xLabel=MODE_LABEL[mode]+'（千円）';
+
+  let savedZoom=null;
+  if(chart&&chart.scales){
+    const xs=chart.scales.x, ys=chart.scales.y;
+    if(xs.min!==xs._userMin||xs.max!==xs._userMax||ys.min!==ys._userMin||ys.max!==ys._userMax){
+      savedZoom={xMin:xs.min,xMax:xs.max,yMin:ys.min,yMax:ys.max};
+    }
+  }
+  if(chart)chart.destroy();
+  chart=new Chart(document.getElementById('mainChart'),{
+    type:'scatter',data:{datasets:ds},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,
+      layout:{padding:{bottom:10}},
+      plugins:{
+        legend:{display:false},
+        zoom:{
+          zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'xy',
+            onZoomComplete(){const btn=document.getElementById('resetZoomBtn');btn.style.background='#fff8e8';btn.style.borderColor='#f90';}},
+          pan:{enabled:true,mode:'xy'},
+        },
+        tooltip:{callbacks:{label(ctx){
+        if(ctx.dataset.label==='回帰直線'){
+          const rate=(ctx.parsed.y>0?(ctx.parsed.x/ctx.parsed.y*100).toFixed(1):'- ')+'%';
+          return `近似値：${MODE_LABEL[mode]} ${ctx.parsed.x.toLocaleString()}千円 → 売上 ${ctx.parsed.y.toLocaleString()}千円（${MODE_RATE[mode]} ${rate}）`;
+        }
+        const pt=ctx.raw;
+        const rate=(ctx.parsed.y>0?(ctx.parsed.x/ctx.parsed.y*100).toFixed(1):'- ')+'%';
+        const fStr=pt&&pt.f&&pt.f.length?` 【${pt.f.join('・')}】`:'';
+        const kStr=pt&&pt.k?` [${pt.k}]`:'';
+        if(pt&&pt.isAnnual){
+          return `${ctx.dataset.label} [${pt.yr}年度 合計]${fStr}${kStr}：${MODE_LABEL[mode]} ${ctx.parsed.x.toLocaleString()}千円 / 売上 ${ctx.parsed.y.toLocaleString()}千円（${MODE_RATE[mode]} ${rate}）`;
+        }
+        const dp=pt&&pt.m?` [${pt.yr}年度 ${pt.m}]`:'';
+        return `${ctx.dataset.label}${dp}${fStr}${kStr}：${MODE_LABEL[mode]} ${ctx.parsed.x.toLocaleString()}千円 / 売上 ${ctx.parsed.y.toLocaleString()}千円（${MODE_RATE[mode]} ${rate}）`;
+      }}}},
+      scales:{
+        x:{title:{display:true,text:xLabel},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}},
+        y:{title:{display:true,text:'売上（千円）'},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}}
+      }}
+  });
+  if(savedZoom){
+    chart.scales.x.options.min=savedZoom.xMin; chart.scales.x.options.max=savedZoom.xMax;
+    chart.scales.y.options.min=savedZoom.yMin; chart.scales.y.options.max=savedZoom.yMax;
+    chart.update('none');
+    const btn=document.getElementById('resetZoomBtn');
+    if(btn){btn.style.background='#fff8e8';btn.style.borderColor='#f90';}
+  }
+  buildStats(reg);
+  updateCalcEqs(); calcS(); calcC(); calcL(); calcJ();
+}
+
+function showTab(t,btn){
+  document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  ['dashboard-section','chart-section','calc-section','monthly-section','ranking-section','extra-sections'].forEach(id=>{
+    const el=document.getElementById(id); if(el) el.style.display='none';
+  });
+  if(t==='dashboard'){document.getElementById('dashboard-section').style.display='block';if(typeof renderDashboardHome==='function')renderDashboardHome();return;}
+  if(t==='calc'){document.getElementById('calc-section').style.display='block';return;}
+  if(t==='monthly'){const ms=document.getElementById('monthly-section');ms.style.display='flex';ms.style.flexDirection='column';renderMonthly();return;}
+  if(t==='ranking'){const rs=document.getElementById('ranking-section');rs.style.display='flex';rs.style.flexDirection='column';renderRanking();return;}
+  if(['seasonal','trend','compare','bubble','coststack'].includes(t)){
+    const es=document.getElementById('extra-sections');
+    es.style.display='flex'; es.style.flexDirection='column';
+    renderExtra(t);
+    return;
+  }
+  const cs=document.getElementById('chart-section');
+  cs.style.display='flex'; cs.style.flexDirection='column';
+  mode=t; rebuildChart();
+}
+
+function updateCalcEqs(){
+  const rc=currentReg.cost, rl=currentReg.labor, rj=currentReg.jimu;
+  if(rc&&rl){
+    let s=`製造原価 = ${rc.slope.toFixed(4)} × 売上 + ${Math.round(rc.intercept).toLocaleString()}`;
+    s+=`　／　労務費 = ${rl.slope.toFixed(4)} × 売上 + ${Math.round(rl.intercept).toLocaleString()}`;
+    if(rj) s+=`　／　事務消耗品費 = ${rj.slope.toFixed(4)} × 売上 + ${Math.round(rj.intercept).toLocaleString()}`;
+    document.getElementById('eqS').textContent=s;
+    document.getElementById('eqC').textContent=`売上 = (製造原価 − ${Math.round(rc.intercept).toLocaleString()}) ÷ ${rc.slope.toFixed(4)}`;
+    document.getElementById('eqL').textContent=`売上 = (労務費 − ${Math.round(rl.intercept).toLocaleString()}) ÷ ${rl.slope.toFixed(4)}`;
+    if(rj) document.getElementById('eqJ').textContent=`売上 = (事務消耗品費 − ${Math.round(rj.intercept).toLocaleString()}) ÷ ${rj.slope.toFixed(4)}`;
+  }
+}
+
+function resetZoom(){
+  if(chart){
+    chart.scales.x.options.min=undefined; chart.scales.x.options.max=undefined;
+    chart.scales.y.options.min=undefined; chart.scales.y.options.max=undefined;
+    chart.resetZoom();
+    const btn=document.getElementById('resetZoomBtn');
+    btn.style.background='#fff'; btn.style.borderColor='#ddd';
+  }
+}
+
+function fmt(n){return isFinite(n)&&n>-1e8?Math.round(n).toLocaleString()+' 千円':'- 千円';}
+function calcS(){
+  const rc=currentReg.cost,rl=currentReg.labor,rj=currentReg.jimu; if(!rc||!rl)return;
+  const s=+document.getElementById('sIn').value||0;
+  document.getElementById('oC').textContent=fmt(rc.slope*s+rc.intercept);
+  document.getElementById('oL').textContent=fmt(rl.slope*s+rl.intercept);
+  document.getElementById('oJ').textContent=rj?fmt(rj.slope*s+rj.intercept):'-';
+  document.getElementById('oFL').textContent=fmt((rc.slope+rl.slope)*s+(rc.intercept+rl.intercept));
+}
+function calcC(){
+  const rc=currentReg.cost; if(!rc)return;
+  const c=+document.getElementById('cIn').value||0, s=(c-rc.intercept)/rc.slope;
+  document.getElementById('oSC').textContent=fmt(s);
+  document.getElementById('oRC').textContent=s>0?(c/s*100).toFixed(1)+'%':'-';
+}
+function calcL(){
+  const rl=currentReg.labor; if(!rl)return;
+  const l=+document.getElementById('lIn').value||0, s=(l-rl.intercept)/rl.slope;
+  document.getElementById('oSL').textContent=fmt(s);
+  document.getElementById('oRL').textContent=s>0?(l/s*100).toFixed(1)+'%':'-';
+}
+function calcJ(){
+  const rj=currentReg.jimu; if(!rj)return;
+  const j=+document.getElementById('jIn').value||0, s=(j-rj.intercept)/rj.slope;
+  document.getElementById('oSJ').textContent=fmt(s);
+  document.getElementById('oRJ').textContent=s>0?(j/s*100).toFixed(1)+'%':'-';
+}
+
+// ---- テーブル共通 ----
+function initTableSelects(){
+  ['monthlyYear','rankYear'].forEach(id=>{
+    const sel=document.getElementById(id);
+    YEARS.forEach(y=>{const o=document.createElement('option');o.value=y;o.textContent=y+'年度';sel.appendChild(o);});
+  });
+  ['monthlyMonth','rankMonth'].forEach(id=>{
+    const sel=document.getElementById(id);
+    MONTHS_ALL.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=m;sel.appendChild(o);});
+  });
+}
+
+function getTableData(yearSel, monthSel){
+  const result={};
+  DATA.forEach(d=>{
+    if(!selectedStores.has(d.n)||!selectedKa.has(d.k)||!facilityMatch(d)) return;
+    d.p.forEach(p=>{
+      if(yearSel!=='all'&&p[3]!=+yearSel) return;
+      if(monthSel!=='all'&&p[4]!==monthSel) return;
+      if(!selectedMonths.has(p[4])) return;
+      if(!result[d.n]) result[d.n]={n:d.n,k:d.k,f:d.f,s:0,c:0,l:0,j:0,op:0,cnt:0};
+      result[d.n].s+=p[0]; result[d.n].c+=p[1]; result[d.n].l+=p[2]; result[d.n].j+=p[5]; result[d.n].op+=(p[6]||0); result[d.n].cnt++;
+    });
+  });
+  return Object.values(result).filter(r=>r.s>0);
+}
+
+function fmtN(n){return Math.round(n).toLocaleString();}
+function fmtPct(n,d){return d>0?(n/d*100).toFixed(1)+'%':'-';}
+
+// ---- 月次データ ----
+function renderMonthly(){
+  const yr=document.getElementById('monthlyYear').value;
+  const mo=document.getElementById('monthlyMonth').value;
+  const sort=document.getElementById('monthlySort').value;
+  let rows=getTableData(yr,mo);
+
+  rows.sort((a,b)=>{
+    if(sort==='store') return a.n.localeCompare(b.n,'ja');
+    if(sort==='sales_desc') return b.s-a.s;
+    if(sort==='sales_asc') return a.s-b.s;
+    if(sort==='cost_rate_desc') return (b.c/b.s)-(a.c/a.s);
+    if(sort==='cost_rate_asc') return (a.c/a.s)-(b.c/b.s);
+    const profA=a.s-a.c-a.l-a.j, profB=b.s-b.c-b.l-b.j;
+    if(sort==='profit_desc') return profB-profA;
+    if(sort==='profit_asc') return profA-profB;
+    return 0;
+  });
+
+  const isTotal=(yr==='all'||mo==='all'||rows.some(r=>r.cnt>1));
+  const unit=isTotal?'千円（合計）':'千円';
+
+  document.getElementById('monthlyHead').innerHTML=`<tr>
+    <th style="${TH_LSTYLE}">店舗</th>
+    <th style="${TH_LSTYLE}">課</th>
+    <th style="${TH_STYLE}">売上(${unit})</th>
+    <th style="${TH_STYLE}">製造原価(${unit})</th>
+    <th style="${TH_STYLE}">原価率</th>
+    <th style="${TH_STYLE}">労務費(${unit})</th>
+    <th style="${TH_STYLE}">労務費率</th>
+    <th style="${TH_STYLE}">事務消耗品費(${unit})</th>
+    <th style="${TH_STYLE}">営業損益(${unit})</th>
+    <th style="${TH_STYLE}">利益率</th>
+    ${isTotal?`<th style="${TH_STYLE}">集計月数</th>`:''}
+  </tr>`;
+
+  const tot={s:0,c:0,l:0,j:0,cnt:0};
+  rows.forEach(r=>{tot.s+=r.s;tot.c+=r.c;tot.l+=r.l;tot.j+=r.j;tot.cnt+=r.cnt;});
+
+  const makeRow=(r,isTot=false)=>{
+    const prof=r.op;
+    const bg=isTot?'background:#f0f4ff;font-weight:600;':'';
+    return `<tr style="${bg}">
+      <td style="${TD_L}">${isTot?'【合計】':r.n}</td>
+      <td style="${TD_L}"><span style="color:${KA_COLOR[r.k]||'#888'};font-weight:600">${r.k||''}</span></td>
+      <td style="${TD}">${fmtN(r.s)}</td>
+      <td style="${TD}">${fmtN(r.c)}</td>
+      <td style="${TD}">${fmtPct(r.c,r.s)}</td>
+      <td style="${TD}">${fmtN(r.l)}</td>
+      <td style="${TD}">${fmtPct(r.l,r.s)}</td>
+      <td style="${TD}">${fmtN(r.j)}</td>
+      <td style="${TD}" style="color:${prof>=0?'#2c7a2c':'#c0392b'}">${fmtN(prof)}</td>
+      <td style="${TD}">${fmtPct(prof,r.s)}</td>
+      ${isTotal?`<td style="${TD}">${r.cnt}</td>`:''}
+    </tr>`;
+  };
+
+  document.getElementById('monthlyBody').innerHTML=
+    rows.map(r=>makeRow(r)).join('')+makeRow({...tot,n:'合計',k:'',f:[]},true);
+}
+
+// ---- ランキング ----
+function renderRanking(){
+  const yr=document.getElementById('rankYear').value;
+  const mo=document.getElementById('rankMonth').value;
+  const metric=document.getElementById('rankMetric').value;
+  const order=document.getElementById('rankOrder').value;
+  let rows=getTableData(yr,mo);
+
+  const getMetric=(r)=>{
+    if(metric==='sales') return r.s;
+    if(metric==='profit') return r.op;
+    if(metric==='cost_rate') return r.s>0?r.c/r.s:0;
+    if(metric==='labor_rate') return r.s>0?r.l/r.s:0;
+    return 0;
+  };
+  rows.sort((a,b)=>order==='desc'?getMetric(b)-getMetric(a):getMetric(a)-getMetric(b));
+
+  const metricLabel={'sales':'売上','profit':'営業損益','cost_rate':'原価率','labor_rate':'労務費率'}[metric];
+  const isPct=metric==='cost_rate'||metric==='labor_rate';
+
+  document.getElementById('rankingHead').innerHTML=`<tr>
+    <th style="${TH_STYLE}">順位</th>
+    <th style="${TH_LSTYLE}">店舗</th>
+    <th style="${TH_LSTYLE}">課</th>
+    <th style="${TH_LSTYLE}">施設種別</th>
+    <th style="${TH_STYLE}">${metricLabel}</th>
+    <th style="${TH_STYLE}">売上(千円)</th>
+    <th style="${TH_STYLE}">製造原価(千円)</th>
+    <th style="${TH_STYLE}">原価率</th>
+    <th style="${TH_STYLE}">労務費(千円)</th>
+    <th style="${TH_STYLE}">労務費率</th>
+    <th style="${TH_STYLE}">営業損益(千円)</th>
+  </tr>`;
+
+  document.getElementById('rankingBody').innerHTML=rows.map((r,i)=>{
+    const val=getMetric(r);
+    const prof=r.op;
+    const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
+    const rankColor=i<3?'font-weight:700':'';
+    return `<tr style="${i%2?'background:#fafafa':''}">
+      <td style="${TD};${rankColor}">${medal}${i+1}</td>
+      <td style="${TD_L}">${r.n}</td>
+      <td style="${TD_L}"><span style="color:${KA_COLOR[r.k]||'#888'};font-weight:600">${r.k||''}</span></td>
+      <td style="${TD_L}" style="font-size:11px">${r.f.join('・')||'-'}</td>
+      <td style="${TD};font-weight:600;color:#1a6dc4">${isPct?fmtPct(val*r.s,r.s):fmtN(val)}</td>
+      <td style="${TD}">${fmtN(r.s)}</td>
+      <td style="${TD}">${fmtN(r.c)}</td>
+      <td style="${TD}">${fmtPct(r.c,r.s)}</td>
+      <td style="${TD}">${fmtN(r.l)}</td>
+      <td style="${TD}">${fmtPct(r.l,r.s)}</td>
+      <td style="${TD}" style="color:${prof>=0?'#2c7a2c':'#c0392b'}">${fmtN(prof)}</td>
+    </tr>`;
+  }).join('');
+}
+
+let extraChart=null, currentExtraMode=null;
+const SEL_STYLE='padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;';
+const YEARLY_COLORS=['#1f77b4','#ff7f0e','#2ca02c','#d62728','#9467bd','#8c564b','#e377c2'];
+
+// 共通: フィルター済みデータ取得（storeVisibleを尊重）
+function getVisiblePts(){
+  const pts=[];
+  DATA.forEach(d=>{
+    if(!storeVisible(d)) return;
+    d.p.filter(p=>selectedYears.has(p[3])&&selectedMonths.has(p[4])).forEach(p=>{
+      pts.push({n:d.n,k:d.k,f:d.f,s:p[0],c:p[1],l:p[2],j:p[5],op:p[6]||0,yr:p[3],m:p[4]});
+    });
+  });
+  return pts;
+}
+
+// 店舗平均を計算
+function getStoreAvgs(){
+  const map={};
+  getVisiblePts().forEach(p=>{
+    if(!map[p.n]) map[p.n]={n:p.n,k:p.k,f:p.f,s:0,c:0,l:0,j:0,op:0,cnt:0};
+    const r=map[p.n]; r.s+=p.s;r.c+=p.c;r.l+=p.l;r.j+=p.j;r.op+=p.op;r.cnt++;
+  });
+  return Object.values(map).filter(r=>r.cnt>0).map(r=>({
+    ...r,
+    as:r.s/r.cnt, ac:r.c/r.cnt, al:r.l/r.cnt, aj:r.j/r.cnt,
+    cr:r.c/r.s, lr:r.l/r.s, jr:r.j/r.s
+  }));
+}
+
+function mkSel(id,opts,onch){
+  const s=document.createElement('select');
+  s.id=id; s.style.cssText=SEL_STYLE;
+  opts.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;s.appendChild(o);});
+  s.onchange=onch;
+  return s;
+}
+function mkLabel(txt){const l=document.createElement('label');l.textContent=txt;l.style.cssText='font-size:13px;color:#555;';return l;}
+
+// ========== 季節性 ==========
+function renderSeasonal(){
+  const metric=document.getElementById('seasonalMetric')?.value||'sales';
+  const byYrMo={};
+  YEARS.forEach(y=>{byYrMo[y]={};MONTHS_ALL.forEach(m=>{byYrMo[y][m]=[];});});
+  getVisiblePts().forEach(p=>{
+    if(byYrMo[p.yr]&&byYrMo[p.yr][p.m]){
+      const v=metric==='sales'?p.s:metric==='cost_rate'?p.c/p.s:metric==='labor_rate'?p.l/p.s:p.s;
+      byYrMo[p.yr][p.m].push(v);
+    }
+  });
+  const avg=arr=>arr.length?arr.reduce((a,b)=>a+b)/arr.length:null;
+  const datasets=[...YEARS.filter(y=>selectedYears.has(y)).map((y,i)=>({
+    label:y+'年度',
+    data:MONTHS_ALL.map(m=>avg(byYrMo[y][m])),
+    borderColor:YEARLY_COLORS[i%7]+'CC',backgroundColor:'transparent',
+    borderWidth:1.5,pointRadius:3,tension:0.3,spanGaps:true
+  })),{
+    label:'全年度平均',
+    data:MONTHS_ALL.map(m=>{const all=[];YEARS.forEach(y=>{(byYrMo[y][m]||[]).forEach(v=>all.push(v));});return avg(all);}),
+    borderColor:'#111',backgroundColor:'transparent',borderWidth:3,pointRadius:5,tension:0.3,spanGaps:true
+  }];
+  const isPct=metric!=='sales';
+  if(extraChart)extraChart.destroy();
+  extraChart=new Chart(document.getElementById('extraCanvas'),{
+    type:'line',data:{labels:MONTHS_ALL,datasets},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',labels:{font:{size:11},boxWidth:20}}},
+      scales:{
+        x:{title:{display:true,text:'月'}},
+        y:{title:{display:true,text:isPct?'費率':'売上（千円）'},
+           ticks:{callback:v=>isPct?(v*100).toFixed(1)+'%':v.toLocaleString()}}
+      }}
+  });
+}
+
+// ========== 経年トレンド ==========
+function renderTrend(){
+  const metric=document.getElementById('trendMetric')?.value||'sales';
+  const groupBy=document.getElementById('trendGroup')?.value||'ka';
+  const byGroup={};
+  getVisiblePts().forEach(p=>{
+    const gk=groupBy==='ka'?p.k:'全体';
+    if(!byGroup[gk])byGroup[gk]={};
+    if(!byGroup[gk][p.yr])byGroup[gk][p.yr]=[];
+    const v=metric==='sales'?p.s:metric==='cost_rate'?p.c/p.s:metric==='labor_rate'?p.l/p.s:p.op;
+    byGroup[gk][p.yr].push(v);
+  });
+  const avg=arr=>arr.length?arr.reduce((a,b)=>a+b)/arr.length:null;
+  const visYears=YEARS.filter(y=>selectedYears.has(y));
+  const groups=Object.keys(byGroup).sort((a,b)=>KA_LIST.indexOf(a)-KA_LIST.indexOf(b));
+  const colors={...KA_COLOR,'全体':'#333'};
+  const datasets=groups.map(g=>({
+    label:g,
+    data:visYears.map(y=>avg(byGroup[g][y]||[])),
+    borderColor:(colors[g]||'#888')+'CC',backgroundColor:'transparent',
+    borderWidth:2,pointRadius:5,tension:0.3,spanGaps:true
+  }));
+  const isPct=metric==='cost_rate'||metric==='labor_rate';
+  if(extraChart)extraChart.destroy();
+  extraChart=new Chart(document.getElementById('extraCanvas'),{
+    type:'line',data:{labels:visYears.map(y=>y+'年度'),datasets},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',labels:{font:{size:12}}}},
+      scales:{
+        x:{title:{display:true,text:'年度'}},
+        y:{title:{display:true,text:isPct?'費率':metric==='op'?'営業損益（千円）':'売上（千円）'},
+           ticks:{callback:v=>isPct?(v*100).toFixed(1)+'%':v.toLocaleString()}}
+      }}
+  });
+}
+
+// ========== 予実比較 ==========
+function renderCompare(){
+  const metric=document.getElementById('compareMetric')?.value||'cost_rate';
+  const rc=currentReg.cost, rl=currentReg.labor;
+  if(!rc||!rl){alert('近似値が計算できません');return;}
+  const avgs=getStoreAvgs();
+  avgs.sort((a,b)=>{
+    const av=metric==='cost_rate'?a.cr:a.lr;
+    const bv=metric==='cost_rate'?b.cr:b.lr;
+    return bv-av;
+  });
+  const labels=avgs.map(r=>r.n);
+  const actuals=avgs.map(r=>metric==='cost_rate'?r.cr*100:r.lr*100);
+  const targets=avgs.map(r=>{
+    const reg=metric==='cost_rate'?rc:rl;
+    const pred=reg.slope*r.as+reg.intercept;
+    return pred/r.as*100;
+  });
+  const diffs=avgs.map((r,i)=>actuals[i]-targets[i]);
+  const barColors=diffs.map(d=>d>0?'rgba(216,90,48,0.75)':'rgba(44,122,44,0.75)');
+  if(extraChart)extraChart.destroy();
+  extraChart=new Chart(document.getElementById('extraCanvas'),{
+    type:'bar',
+    data:{labels,datasets:[
+      {label:'実績'+(metric==='cost_rate'?'原価率':'労務費率'),data:actuals,backgroundColor:'rgba(55,138,221,0.6)',borderRadius:3},
+      {label:'近似値（目標）',data:targets,backgroundColor:'rgba(180,180,180,0.6)',borderRadius:3},
+      {label:'差（実績−目標）',data:diffs,backgroundColor:barColors,borderRadius:3,yAxisID:'y2'}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',labels:{font:{size:11}}}},
+      scales:{
+        x:{ticks:{font:{size:10},maxRotation:60}},
+        y:{title:{display:true,text:'費率 (%)'},ticks:{callback:v=>v.toFixed(1)+'%'}},
+        y2:{position:'right',title:{display:true,text:'差 (pp)'},
+            ticks:{callback:v=>v.toFixed(1)+'pp'},grid:{display:false}}
+      }}
+  });
+}
+
+// ========== バブルチャート ==========
+function renderBubble(){
+  const avgs=getStoreAvgs();
+  const RSCALE=60;
+  const maxLr=Math.max(...avgs.map(r=>r.lr),0.0001);
+  const datasets=[...new Set(avgs.map(r=>r.k))].sort().map(ka=>{
+    const stores=avgs.filter(r=>r.k===ka);
+    return{
+      label:ka,
+      data:stores.map(r=>({
+        x:r.as, y:r.cr*100,
+        r:Math.max(4,Math.sqrt(r.lr/maxLr)*RSCALE),
+        n:r.n, lr:(r.lr*100).toFixed(1)
+      })),
+      backgroundColor:(KA_COLOR[ka]||'#888')+'88',
+      borderColor:(KA_COLOR[ka]||'#888')+'CC',
+      borderWidth:1.5
+    };
+  });
+  if(extraChart)extraChart.destroy();
+  extraChart=new Chart(document.getElementById('extraCanvas'),{
+    type:'bubble',data:{datasets},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top'},
+        tooltip:{callbacks:{label:ctx=>`${ctx.raw.n}: 売上${Math.round(ctx.parsed.x).toLocaleString()}千円 原価率${ctx.parsed.y.toFixed(1)}% 労務費率${ctx.raw.lr}% （円の大きさ=労務費率）`}}},
+      scales:{
+        x:{title:{display:true,text:'平均月次売上（千円）'},ticks:{callback:v=>v.toLocaleString()}},
+        y:{title:{display:true,text:'平均原価率 (%)'},ticks:{callback:v=>v.toFixed(1)+'%'}}
+      }}
+  });
+}
+
+// ========== 費用構成 ==========
+function renderCostStack(){
+  const viewBy=document.getElementById('costView')?.value||'store';
+  let labels,cRates,lRates,jRates,opRates;
+  if(viewBy==='store'){
+    const avgs=getStoreAvgs().sort((a,b)=>b.as-a.as);
+    labels=avgs.map(r=>r.n);
+    cRates=avgs.map(r=>+(r.cr*100).toFixed(1));
+    lRates=avgs.map(r=>+(r.lr*100).toFixed(1));
+    jRates=avgs.map(r=>+(r.jr*100).toFixed(1));
+    opRates=avgs.map(r=>+((r.op/r.s)*100).toFixed(1));
+  } else {
+    const byKa={};
+    getStoreAvgs().forEach(r=>{
+      if(!byKa[r.k])byKa[r.k]={s:0,c:0,l:0,j:0,op:0};
+      const b=byKa[r.k]; b.s+=r.as;b.c+=r.ac;b.l+=r.al;b.j+=r.aj;b.op+=r.op/r.cnt*r.cnt;
+    });
+    labels=Object.keys(byKa).sort();
+    cRates=labels.map(k=>+(byKa[k].c/byKa[k].s*100).toFixed(1));
+    lRates=labels.map(k=>+(byKa[k].l/byKa[k].s*100).toFixed(1));
+    jRates=labels.map(k=>+(byKa[k].j/byKa[k].s*100).toFixed(1));
+    opRates=labels.map(k=>+(byKa[k].op/byKa[k].s*100).toFixed(1));
+  }
+  if(extraChart)extraChart.destroy();
+  extraChart=new Chart(document.getElementById('extraCanvas'),{
+    type:'bar',
+    data:{labels,datasets:[
+      {label:'製造原価率',data:cRates,backgroundColor:'rgba(216,90,48,0.75)',borderRadius:0},
+      {label:'労務費率',data:lRates,backgroundColor:'rgba(55,138,221,0.75)',borderRadius:0},
+      {label:'事務消耗品費率',data:jRates,backgroundColor:'rgba(188,189,220,0.75)',borderRadius:0},
+      {label:'営業損益率',data:opRates,backgroundColor:'rgba(44,122,44,0.75)',borderRadius:0}
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',labels:{font:{size:11}}},
+        tooltip:{mode:'index',intersect:false}},
+      scales:{
+        x:{stacked:true,ticks:{font:{size:10},maxRotation:60}},
+        y:{stacked:true,title:{display:true,text:'売上に対する比率 (%)'},
+           ticks:{callback:v=>v.toFixed(0)+'%'}}
+      }}
+  });
+}
+
+// ========== メインディスパッチャ ==========
+const EXTRA_LABELS={seasonal:'季節性',trend:'経年トレンド',compare:'予実比較',bubble:'バブル',coststack:'費用構成'};
+function renderExtra(t){
+  currentExtraMode=t;
+  const ctrl=document.getElementById('extraControls');
+  ctrl.innerHTML='';
+  const title=document.createElement('span');
+  title.textContent=EXTRA_LABELS[t]; title.style.cssText='font-weight:600;font-size:14px;color:#333;margin-right:8px;';
+  ctrl.appendChild(title);
+
+  if(t==='seasonal'){
+    ctrl.appendChild(mkLabel('指標：'));
+    ctrl.appendChild(mkSel('seasonalMetric',[['sales','売上'],['cost_rate','原価率'],['labor_rate','労務費率']],renderSeasonal));
+    renderSeasonal();
+  } else if(t==='trend'){
+    ctrl.appendChild(mkLabel('指標：'));
+    ctrl.appendChild(mkSel('trendMetric',[['sales','売上'],['cost_rate','原価率'],['labor_rate','労務費率'],['op','営業損益']],renderTrend));
+    ctrl.appendChild(mkLabel('　グループ：'));
+    ctrl.appendChild(mkSel('trendGroup',[['ka','課別'],['all','全体']],renderTrend));
+    renderTrend();
+  } else if(t==='compare'){
+    ctrl.appendChild(mkLabel('比較指標：'));
+    ctrl.appendChild(mkSel('compareMetric',[['cost_rate','原価率'],['labor_rate','労務費率']],renderCompare));
+    renderCompare();
+  } else if(t==='bubble'){
+    const note=document.createElement('span');
+    note.textContent='横軸=売上, 縦軸=原価率, 円の大きさ=労務費率, 色=課';
+    note.style.cssText='font-size:12px;color:#888;';
+    ctrl.appendChild(note);
+    renderBubble();
+  } else if(t==='coststack'){
+    ctrl.appendChild(mkLabel('表示単位：'));
+    ctrl.appendChild(mkSel('costView',[['store','店舗別'],['ka','課別']],renderCostStack));
+    renderCostStack();
+  }
+}
+
+// ---------- 初期化 ----------
+buildMonthBtns(); buildKaList(); buildYearBtns(); buildFtypeList(); buildStoreList(); rebuildChart();
+initTableSelects();
+</script>

@@ -1,0 +1,162 @@
+<script>
+// ダッシュボード（ホーム画面）: 店舗選択 + KPI + 翌月予測 + 他店舗比較 + ランキング位置。
+// DATA/KA_COLOR/getStoreAvgs()/TD/TD_L/TH_STYLE/TH_LSTYLE/fmtN は Partial_MainScript.html で定義済み。
+let dashTrendChart=null, dashCompareChart=null;
+
+function buildDashStoreSelect(){
+  const el=document.getElementById('dashStoreSelect');
+  el.innerHTML='';
+  [...DATA].sort((a,b)=>a.n.localeCompare(b.n,'ja')).forEach(d=>{
+    const o=document.createElement('option'); o.value=d.n; o.textContent=`[${d.k}] ${d.n}`;
+    el.appendChild(o);
+  });
+  if(DATA.length) el.value=DATA[0].n;
+}
+
+// fiscalYear + monthLabel から実暦年・実暦月を求める（サーバー側 monthInfo_ と同じロジック）
+function calInfo(fiscalYear, monthLabel){
+  const num=parseInt(monthLabel,10);
+  const isFirst=num>=7;
+  return {calYear:isFirst?fiscalYear:fiscalYear+1, calMonth:num};
+}
+
+function sortedPoints(store){
+  return [...store.p].sort((a,b)=>{
+    const ca=calInfo(a[3],a[4]), cb=calInfo(b[3],b[4]);
+    return (ca.calYear-cb.calYear)||(ca.calMonth-cb.calMonth);
+  });
+}
+
+function renderDashboardHome(){
+  if(!DATA.length){
+    document.getElementById('dashKpis').innerHTML='<p>データが取込まれていません。右上の「今すぐ取込」を実行してください。</p>';
+    return;
+  }
+  const sel=document.getElementById('dashStoreSelect');
+  if(!sel.options.length) buildDashStoreSelect();
+  const name=sel.value || DATA[0].n;
+  const store=DATA.find(d=>d.n===name);
+  if(!store) return;
+
+  renderDashFreshness();
+  renderDashKpis(store);
+  renderDashForecast(store);
+  renderDashTrend(store);
+  renderDashCompare(store);
+  renderDashRank(store);
+}
+
+function renderDashFreshness(){
+  const el=document.getElementById('dashFreshness');
+  const li=BOOT.lastImport;
+  el.textContent = li ? `最終取込: ${new Date(li.importedAt).toLocaleString('ja-JP')}（${li.summary}）` : 'まだデータが取込まれていません';
+}
+
+function renderDashKpis(store){
+  const pts=sortedPoints(store);
+  const latest=pts[pts.length-1];
+  if(!latest){ document.getElementById('dashKpis').innerHTML='<h3>実績サマリー</h3><p>表示できるデータがありません</p>'; return; }
+  const prevYear=pts.find(p=>p[3]===latest[3]-1 && p[4]===latest[4]);
+  const metrics=[
+    {label:'売上',ai:0,bi:7},
+    {label:'製造原価',ai:1,bi:8},
+    {label:'労務費',ai:2,bi:9},
+    {label:'事務消耗品費',ai:5,bi:10},
+    {label:'営業損益',ai:6,bi:11}
+  ];
+  const rows=metrics.map(m=>{
+    const actual=latest[m.ai], budget=latest[m.bi]||0;
+    const diff=budget? (((actual-budget)/Math.abs(budget))*100).toFixed(1):null;
+    const yoy=prevYear? (((actual-prevYear[m.ai])/Math.abs(prevYear[m.ai]||1))*100).toFixed(1):null;
+    return `<tr><td style="${TD_L}">${m.label}</td><td style="${TD}">${fmtN(actual)}</td><td style="${TD}">${budget?fmtN(budget):'-'}</td>
+      <td style="${TD}">${diff===null?'-':diff+'%'}</td><td style="${TD}">${yoy===null?'-':yoy+'%'}</td></tr>`;
+  }).join('');
+  document.getElementById('dashKpis').innerHTML=`
+    <h3>${escapeHtml(store.n)}（${latest[3]}年度 ${latest[4]}）実績サマリー</h3>
+    <table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr><th style="${TH_LSTYLE}">指標</th><th style="${TH_STYLE}">実績(千円)</th><th style="${TH_STYLE}">予算(千円)</th><th style="${TH_STYLE}">予算差</th><th style="${TH_STYLE}">前年同月比</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
+
+const FORECAST_METHOD_LABEL={seasonal:'季節平均法',seasonalTrend:'季節平均+トレンド補正',linear:'時系列回帰',last_value:'直近実績'};
+const FORECAST_METRIC_ORDER=[['sales','売上'],['mfgCost','製造原価'],['laborCost','労務費'],['officeCost','事務消耗品費'],['opProfit','営業損益']];
+
+function renderDashForecast(store){
+  const el=document.getElementById('dashForecast');
+  el.innerHTML='<h3>翌月予測</h3><p>計算中...</p>';
+  gsRun('api_getForecast', store.n).then(res=>{
+    if(!res.ok){ el.innerHTML=`<h3>翌月予測</h3><p style="color:#c0392b">${escapeHtml(res.error)}</p>`; return; }
+    const fc=res.data;
+    if(!fc.metrics || !fc.nextMonthLabel){ el.innerHTML='<h3>翌月予測</h3><p>予測に十分なデータがありません。</p>'; return; }
+    const rows=FORECAST_METRIC_ORDER.map(([k,label])=>{
+      const m=fc.metrics[k]; if(!m) return '';
+      return `<tr><td style="${TD_L}">${label}</td><td style="${TD}">${fmtN(m.value)}</td>
+        <td style="${TD}">${FORECAST_METHOD_LABEL[m.method]||m.method}</td>
+        <td style="${TD}">${m.mape!=null?m.mape+'%':'-'}</td></tr>`;
+    }).join('');
+    el.innerHTML=`
+      <h3>${fc.nextFiscalYear}年度 ${fc.nextMonthLabel} 予測（実績${fc.historyCount}か月分から算出）</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr><th style="${TH_LSTYLE}">指標</th><th style="${TH_STYLE}">予測値(千円)</th><th style="${TH_STYLE}">採用手法</th><th style="${TH_STYLE}">推定誤差率</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  }).catch(err=>{ el.innerHTML=`<h3>翌月予測</h3><p style="color:#c0392b">${escapeHtml(err.message||String(err))}</p>`; });
+}
+
+function renderDashTrend(store){
+  const pts=sortedPoints(store);
+  const labels=pts.map(p=>`${p[3]}/${p[4]}`);
+  const sales=pts.map(p=>p[0]);
+  if(dashTrendChart) dashTrendChart.destroy();
+  dashTrendChart=new Chart(document.getElementById('dashTrendCanvas'),{
+    type:'line',
+    data:{labels,datasets:[{label:'売上実績',data:sales,borderColor:'#1a6dc4',backgroundColor:'rgba(26,109,196,0.08)',borderWidth:2,pointRadius:2,tension:0.25,fill:true}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{display:false}},
+      scales:{y:{title:{display:true,text:'売上（千円）'},ticks:{callback:v=>v.toLocaleString()}}}}
+  });
+}
+
+function renderDashCompare(store){
+  const avgs=getStoreAvgs();
+  const company={cr:0,lr:0,jr:0,opr:0,n:0};
+  avgs.forEach(r=>{company.cr+=r.cr;company.lr+=r.lr;company.jr+=r.jr;company.opr+=(r.op/r.as);company.n++;});
+  if(company.n){company.cr/=company.n;company.lr/=company.n;company.jr/=company.n;company.opr/=company.n;}
+  const mine=avgs.find(r=>r.n===store.n);
+  if(dashCompareChart) dashCompareChart.destroy();
+  if(!mine){
+    document.getElementById('dashCompareCanvas').replaceWith(Object.assign(document.createElement('canvas'),{id:'dashCompareCanvas'}));
+    return;
+  }
+  dashCompareChart=new Chart(document.getElementById('dashCompareCanvas'),{
+    type:'bar',
+    data:{labels:['原価率','労務費率','事務消耗品費率','営業利益率'],
+      datasets:[
+        {label:store.n,data:[mine.cr*100,mine.lr*100,mine.jr*100,(mine.op/mine.as)*100],backgroundColor:'rgba(26,109,196,0.75)'},
+        {label:'全社平均（サイドバーの表示フィルター反映）',data:[company.cr*100,company.lr*100,company.jr*100,company.opr*100],backgroundColor:'rgba(180,180,180,0.75)'}
+      ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{position:'top',labels:{font:{size:11}}}},
+      scales:{y:{ticks:{callback:v=>v.toFixed(1)+'%'}}}}
+  });
+}
+
+function renderDashRank(store){
+  const avgs=getStoreAvgs();
+  const el=document.getElementById('dashRank');
+  const mine=avgs.find(r=>r.n===store.n);
+  if(!mine){ el.innerHTML='<p>現在のサイドバーフィルターでは、この店舗は比較対象に含まれていません。</p>'; return; }
+  const bySales=avgs.slice().sort((a,b)=>b.as-a.as);
+  const salesRank=bySales.findIndex(r=>r.n===store.n)+1;
+  const byProfit=avgs.slice().sort((a,b)=>b.op-a.op);
+  const profitRank=byProfit.findIndex(r=>r.n===store.n)+1;
+  const byCostRate=avgs.slice().sort((a,b)=>a.cr-b.cr);
+  const costRank=byCostRate.findIndex(r=>r.n===store.n)+1;
+  el.innerHTML = `<p>表示中${avgs.length}店舗中: 売上 <b>${salesRank}位</b>　/　営業利益 <b>${profitRank}位</b>　/　原価率の低さ <b>${costRank}位</b></p>`;
+}
+
+// ---------- 初期化 ----------
+buildDashStoreSelect();
+renderDashboardHome();
+</script>

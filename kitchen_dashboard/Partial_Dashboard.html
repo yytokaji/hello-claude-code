@@ -1,0 +1,25 @@
+<div class="dash-section" id="dashboard-section">
+  <div class="dash-top">
+    <div class="dash-store-pick">
+      <label style="font-size:13px;color:#555">店舗選択</label>
+      <select id="dashStoreSelect" onchange="renderDashboardHome()"></select>
+    </div>
+    <div class="dash-freshness" id="dashFreshness"></div>
+  </div>
+  <div class="dash-grid">
+    <div id="dashKpis"></div>
+    <div id="dashForecast"></div>
+  </div>
+  <div class="dash-charts">
+    <div>
+      <h3>売上推移（実績）</h3>
+      <div style="position:relative;height:240px"><canvas id="dashTrendCanvas"></canvas></div>
+    </div>
+    <div>
+      <h3>他店舗比較（費率）</h3>
+      <div style="position:relative;height:240px"><canvas id="dashCompareCanvas"></canvas></div>
+    </div>
+  </div>
+  <div class="dash-rank" id="dashRank"></div>
+  <p class="dash-note">※ 他店舗比較・ランキングはサイドバーの年度・月・課・施設種別・店舗フィルターを反映します（上の店舗選択はKPI・翌月予測専用です）。</p>
+</div>

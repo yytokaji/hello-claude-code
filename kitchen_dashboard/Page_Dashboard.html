@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>厨房データ分析ダッシュボード</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-zoom/1.2.1/chartjs-plugin-zoom.min.js"></script>
+<?!= include('Partial_Styles') ?>
+</head>
+<body>
+<div class="header">
+  <h1>厨房データ 売上・製造原価・労務費・事務消耗品費 分析ダッシュボード</h1>
+  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+    <p id="headerSubtitle"></p>
+    <button id="importNowBtn" class="ctrl-btn" style="flex:none;padding:5px 12px" onclick="triggerImportNow()">今すぐ取込</button>
+  </div>
+</div>
+<div class="main">
+  <?!= include('Partial_Sidebar') ?>
+  <div class="content">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <div class="tabs" style="margin-bottom:0">
+        <button class="tab active" onclick="showTab('dashboard',this)">ダッシュボード</button>
+        <button class="tab" onclick="showTab('cost',this)">製造原価 × 売上</button>
+        <button class="tab" onclick="showTab('labor',this)">労務費 × 売上</button>
+        <button class="tab" onclick="showTab('jimu',this)">事務消耗品費 × 売上</button>
+        <button class="tab" onclick="showTab('calc',this)">計算機</button>
+        <button class="tab" onclick="showTab('monthly',this)">月次データ</button>
+        <button class="tab" onclick="showTab('ranking',this)">ランキング</button>
+        <button class="tab" onclick="showTab('seasonal',this)">季節性</button>
+        <button class="tab" onclick="showTab('trend',this)">経年トレンド</button>
+        <button class="tab" onclick="showTab('compare',this)">予実比較</button>
+        <button class="tab" onclick="showTab('bubble',this)">バブル</button>
+        <button class="tab" onclick="showTab('coststack',this)">費用構成</button>
+      </div>
+      <div style="display:flex;gap:4px;flex-shrink:0">
+        <button id="granBtn_month" class="year-btn on" onclick="setGranularity('month')" style="padding:5px 12px;font-size:12px">月次</button>
+        <button id="granBtn_year" class="year-btn" onclick="setGranularity('year')" style="padding:5px 12px;font-size:12px">年度合計</button>
+      </div>
+    </div>
+
+    <?!= include('Partial_Dashboard') ?>
+
+    <div id="chart-section" style="display:none">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+        <div class="stats-row" id="statsRow" style="flex:1;margin-bottom:0"></div>
+        <button id="resetZoomBtn" onclick="resetZoom()" style="padding:6px 12px;font-size:12px;border:1px solid #ddd;border-radius:4px;background:#fff;cursor:pointer;color:#555;white-space:nowrap;flex-shrink:0">🔍 ズームリセット</button>
+      </div>
+      <div class="chart-area"><canvas id="mainChart"></canvas></div>
+    </div>
+
+    <div class="calc-section" id="calc-section">
+      <div class="calc-card">
+        <h3>売上 → 各費用を予測</h3>
+        <div class="input-row"><label>売上</label><input type="number" id="sIn" value="2500" step="10" oninput="calcS()"><span class="unit">千円</span></div>
+        <div class="result-row">
+          <div class="result-box"><div class="result-label">予測 製造原価</div><div class="result-val" id="oC">-</div></div>
+          <div class="result-box"><div class="result-label">予測 労務費</div><div class="result-val" id="oL">-</div></div>
+          <div class="result-box"><div class="result-label">予測 事務消耗品費</div><div class="result-val" id="oJ">-</div></div>
+          <div class="result-box"><div class="result-label">FL合計</div><div class="result-val" id="oFL">-</div></div>
+        </div>
+        <div class="eq" id="eqS">-</div>
+      </div>
+      <div class="calc-card">
+        <h3>製造原価 → 必要な売上を逆算</h3>
+        <div class="input-row"><label>製造原価</label><input type="number" id="cIn" value="1200" step="10" oninput="calcC()"><span class="unit">千円</span></div>
+        <div class="result-row">
+          <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSC">-</div></div>
+          <div class="result-box"><div class="result-label">原価率</div><div class="result-val" id="oRC">-</div></div>
+        </div>
+        <div class="eq" id="eqC">-</div>
+      </div>
+      <div class="calc-card">
+        <h3>労務費 → 必要な売上を逆算</h3>
+        <div class="input-row"><label>労務費</label><input type="number" id="lIn" value="800" step="10" oninput="calcL()"><span class="unit">千円</span></div>
+        <div class="result-row">
+          <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSL">-</div></div>
+          <div class="result-box"><div class="result-label">労務費率</div><div class="result-val" id="oRL">-</div></div>
+        </div>
+        <div class="eq" id="eqL">-</div>
+      </div>
+      <div class="calc-card">
+        <h3>事務消耗品費 → 必要な売上を逆算</h3>
+        <div class="input-row"><label>事務消耗品費</label><input type="number" id="jIn" value="100" step="10" oninput="calcJ()"><span class="unit">千円</span></div>
+        <div class="result-row">
+          <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSJ">-</div></div>
+          <div class="result-box"><div class="result-label">事務消耗品費率</div><div class="result-val" id="oRJ">-</div></div>
+        </div>
+        <div class="eq" id="eqJ">-</div>
+      </div>
+    </div>
+
+    <div class="table-section" id="monthly-section">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">年度</label>
+          <select id="monthlyYear" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="all">全年度合計</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">月</label>
+          <select id="monthlyMonth" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="all">全月合計</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">並び替え</label>
+          <select id="monthlySort" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="store">店舗名</option>
+            <option value="sales_desc">売上 ↓</option>
+            <option value="sales_asc">売上 ↑</option>
+            <option value="cost_rate_desc">原価率 ↓</option>
+            <option value="cost_rate_asc">原価率 ↑</option>
+            <option value="profit_desc">利益 ↓</option>
+            <option value="profit_asc">利益 ↑</option>
+          </select>
+        </div>
+      </div>
+      <div style="overflow-x:auto;overflow-y:auto;max-height:calc(100vh - 240px)">
+        <table id="monthlyTable" style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead id="monthlyHead"></thead>
+          <tbody id="monthlyBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-section" id="ranking-section">
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">年度</label>
+          <select id="rankYear" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="all">全年度</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">月</label>
+          <select id="rankMonth" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="all">全月</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">指標</label>
+          <select id="rankMetric" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="sales">売上</option>
+            <option value="profit">営業損益</option>
+            <option value="cost_rate">原価率</option>
+            <option value="labor_rate">労務費率</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:13px;color:#555">順</label>
+          <select id="rankOrder" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="desc">高い順</option>
+            <option value="asc">低い順</option>
+          </select>
+        </div>
+      </div>
+      <div style="overflow-x:auto;overflow-y:auto;max-height:calc(100vh - 240px)">
+        <table id="rankingTable" style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead id="rankingHead"></thead>
+          <tbody id="rankingBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="table-section" id="extra-sections" style="display:none">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap" id="extraControls"></div>
+      <div style="flex:1;position:relative;min-height:0;height:calc(100vh - 290px)"><canvas id="extraCanvas"></canvas></div>
+    </div>
+
+  </div>
+</div>
+
+<?!= include('Partial_ClientUtils') ?>
+<script>
+const BOOT = <?!= JSON.stringify(data.bootstrap) ?>;
+document.getElementById('headerSubtitle').textContent =
+  BOOT.data.length + '店舗・' + BOOT.years[0] + '〜' + BOOT.years[BOOT.years.length-1] + '年度 実績データ（売上100千円以上の月）';
+
+function triggerImportNow(){
+  const btn=document.getElementById('importNowBtn');
+  btn.disabled=true; btn.textContent='取込中...';
+  gsRun('api_triggerImport').then(res=>{
+    if(res.ok){
+      const warn = res.data.warnings && res.data.warnings.length ? ('\n警告:\n' + res.data.warnings.join('\n')) : '';
+      alert('取込完了: ' + res.data.summary + warn);
+      location.reload();
+    } else {
+      alert('取込に失敗しました: ' + res.error);
+      btn.disabled=false; btn.textContent='今すぐ取込';
+    }
+  }).catch(err=>{
+    alert('取込に失敗しました: ' + (err.message || err));
+    btn.disabled=false; btn.textContent='今すぐ取込';
+  });
+}
+</script>
+<?!= include('Partial_MainScript') ?>
+<?!= include('Partial_DashboardScript') ?>
+</body>
+</html>
