@@ -31,11 +31,9 @@
         <button class="tab" onclick="showTab('ranking',this)">ランキング</button>
         <button class="tab" onclick="showTab('seasonal',this)">季節性</button>
         <button class="tab" onclick="showTab('trend',this)">経年トレンド</button>
-        <button class="tab" onclick="showTab('compare',this)">予実比較</button>
-        <button class="tab" onclick="showTab('bubble',this)">バブル</button>
-        <button class="tab" onclick="showTab('coststack',this)">費用構成</button>
       </div>
-      <div style="display:flex;gap:4px;flex-shrink:0">
+      <div style="display:flex;gap:4px;flex-shrink:0;align-items:center">
+        <button id="filterToggleBtn" class="year-btn" onclick="toggleSidebar()" style="padding:5px 12px;font-size:12px;margin-right:8px">▤ フィルター</button>
         <button id="granBtn_month" class="year-btn on" onclick="setGranularity('month')" style="padding:5px 12px;font-size:12px">月次</button>
         <button id="granBtn_year" class="year-btn" onclick="setGranularity('year')" style="padding:5px 12px;font-size:12px">年度合計</button>
       </div>

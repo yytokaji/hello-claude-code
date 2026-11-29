@@ -326,6 +326,15 @@ function rebuildChart(){
   updateCalcEqs(); calcS(); calcC(); calcL(); calcJ();
 }
 
+// フィルター（左サイドバー）は初期状態で非表示。必要なときだけボタンで開く。
+function toggleSidebar(){
+  const sb=document.getElementById('sidebar');
+  const hidden=sb.classList.toggle('hidden');
+  const btn=document.getElementById('filterToggleBtn');
+  if(btn) btn.classList.toggle('on',!hidden);
+  window.dispatchEvent(new Event('resize'));
+}
+
 function showTab(t,btn){
   document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
