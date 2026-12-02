@@ -1,10 +1,15 @@
 <style>
+/* 100%表示でも見やすいよう、画面全体を80%相当で表示する。zoom適用下ではvhもzoomされるため、高さ計算用の--vhは1/0.8で補正する */
+/* CSS zoom はChart.jsのマウス座標とずれてツールチップが別の点を指すため、transform:scale で縮小する（座標が正しく補正される）。 */
+html{overflow:hidden}
+body{transform:scale(.8);transform-origin:0 0;width:125%;height:125vh;overflow:auto}
+:root{--vh:calc(100vh / .8)}
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Hiragino Sans','Meiryo',sans-serif;background:#fff;color:#222;font-size:14px}
 .header{padding:14px 24px 10px;border-bottom:1px solid #eee}
 .header h1{font-size:17px;font-weight:600;margin-bottom:2px}
 .header p{font-size:12px;color:#666}
-.main{display:flex;height:calc(100vh - 78px)}
+.main{display:flex;height:calc(var(--vh) - 78px)}
 .sidebar{width:215px;flex-shrink:0;border-right:1px solid #eee;overflow-y:auto;padding:10px}
 .sidebar.hidden{display:none}
 .sb-title{font-size:11px;font-weight:700;color:#555;margin:10px 0 6px;letter-spacing:.04em;text-transform:uppercase}
@@ -34,10 +39,10 @@ body{font-family:'Hiragino Sans','Meiryo',sans-serif;background:#fff;color:#222;
 .stat-box{flex:1;background:#f8f8f8;border-radius:6px;padding:8px 12px}
 .stat-label{font-size:11px;color:#888;margin-bottom:1px}
 .stat-val{font-size:15px;font-weight:600;color:#222}
-.chart-area{position:relative;width:100%;height:calc(100vh - 300px)}
+.chart-area{position:relative;width:100%;height:calc(var(--vh) - 300px)}
 canvas{width:100%!important;height:100%!important}
-.calc-section{display:none;padding:4px 0;overflow-y:auto;height:calc(100vh - 185px)}
-.table-section{display:none;padding:4px 0;height:calc(100vh - 180px);overflow:hidden;flex-direction:column}
+.calc-section{display:none;padding:4px 0;overflow-y:auto;height:calc(var(--vh) - 185px)}
+.table-section{display:none;padding:4px 0;height:calc(var(--vh) - 180px);overflow:hidden;flex-direction:column}
 .calc-card{background:#f8f8f8;border-radius:8px;padding:14px 16px;margin-bottom:12px}
 .calc-card h3{font-size:13px;font-weight:600;margin-bottom:10px;color:#333}
 .input-row{display:flex;align-items:center;gap:10px;margin-bottom:10px}
@@ -51,17 +56,26 @@ canvas{width:100%!important;height:100%!important}
 .eq{font-size:11px;color:#aaa;margin-top:8px}
 
 /* ダッシュボード(新規ホーム画面) */
-.dash-section{padding:4px 0 16px;overflow-y:auto;height:calc(100vh - 180px)}
-.dash-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.dash-section{padding:2px 0 8px;overflow-y:auto;height:calc(var(--vh) - 180px)}
+.dash-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px}
 .dash-store-pick{display:flex;align-items:center;gap:8px}
 .dash-store-pick select{padding:5px 10px;border:1px solid #ddd;border-radius:4px;font-size:13px;min-width:240px}
 .dash-freshness{font-size:11px;color:#888}
-.dash-grid{display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap}
-.dash-grid>div{flex:1;min-width:300px;background:#f8f8f8;border-radius:8px;padding:12px 14px}
-.dash-grid h3{font-size:13px;font-weight:600;margin-bottom:8px;color:#333}
-.dash-charts{display:flex;gap:12px;margin-bottom:12px;flex-wrap:wrap}
-.dash-charts>div{flex:1;min-width:320px;background:#fff;border:1px solid #eee;border-radius:8px;padding:12px}
+.dash-grid{display:flex;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.dash-grid>div{flex:1;min-width:300px;background:#f8f8f8;border-radius:8px;padding:8px 14px}
+.dash-grid h3{font-size:13px;font-weight:600;margin-bottom:4px;color:#333}
+.dash-charts{display:flex;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.dash-charts>div{flex:1;min-width:320px;background:#fff;border:1px solid #eee;border-radius:8px;padding:8px 12px}
 .dash-charts h3{font-size:13px;font-weight:600;margin-bottom:8px;color:#333}
-.dash-rank{background:#f0f4ff;border-radius:8px;padding:10px 14px;font-size:13px}
-.dash-note{font-size:11px;color:#999;margin-top:6px}
+.dash-rank{background:#f0f4ff;border-radius:8px;padding:6px 14px;font-size:13px}
+.dash-note{font-size:11px;color:#999;margin-top:4px}
+.dash-grid td,.dash-grid th{padding-top:3px!important;padding-bottom:3px!important}
+/* 画面高に合わせてグラフ高を可変にし、100%表示でもスクロールなしで全体が収まるようにする */
+/* ホーム画面は余った高さをグラフ枠が埋める（vh計算に依存しない）。非表示はshowTabがinlineでdisplay:noneを指定する */
+.dash-section{display:flex;flex-direction:column}
+.dash-section>*{flex:none}
+.dash-section>.dash-charts{flex:1 1 auto;min-height:220px}
+.dash-charts>div{display:flex;flex-direction:column}
+.dash-canvas-box{position:relative;flex:1 1 auto;min-height:0}
+.dash-canvas-box canvas{position:absolute;left:0;top:0}
 </style>

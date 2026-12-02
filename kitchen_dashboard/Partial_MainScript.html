@@ -20,6 +20,7 @@ const TD='padding:5px 10px;border-bottom:1px solid #eee;text-align:right;';
 const TD_L='padding:5px 10px;border-bottom:1px solid #eee;text-align:left;';
 
 let mode='cost', chart=null, granularity='month';
+let userZoomed=false, zoomMode=null; // ユーザーが手動で拡大/移動したか（軸は通常固定）
 let currentReg={cost:null,labor:null,jimu:null};
 const selectedStores=new Set(DATA.map(d=>d.n));
 const selectedYears=new Set(YEARS);
@@ -276,13 +277,18 @@ function rebuildChart(){
   const rl=regLine(reg); if(rl)ds.push(rl);
   const xLabel=MODE_LABEL[mode]+'（千円）';
 
+  // 軸範囲は固定（0〜データ全体が収まる値）。ユーザーが操作した拡大のみ、同一モード内の再描画で保持する。
   let savedZoom=null;
-  if(chart&&chart.scales){
+  if(chart&&chart.scales&&userZoomed&&zoomMode===mode){
     const xs=chart.scales.x, ys=chart.scales.y;
-    if(xs.min!==xs._userMin||xs.max!==xs._userMax||ys.min!==ys._userMin||ys.max!==ys._userMax){
-      savedZoom={xMin:xs.min,xMax:xs.max,yMin:ys.min,yMax:ys.max};
-    }
+    savedZoom={xMin:xs.min,xMax:xs.max,yMin:ys.min,yMax:ys.max};
   }
+  userZoomed=false; zoomMode=mode;
+  let dMaxX=0,dMaxY=0;
+  ds.forEach(d=>{ if(d.label==='回帰直線')return; d.data.forEach(p=>{ if(p.x>dMaxX)dMaxX=p.x; if(p.y>dMaxY)dMaxY=p.y; }); });
+  const niceCeil=v=>{ if(v<=0)return 1; const e=Math.pow(10,Math.floor(Math.log10(v))); const n=v/e; return (n<=1?1:n<=2?2:n<=2.5?2.5:n<=5?5:10)*e; };
+  const axisXMax=niceCeil(Math.max(dMaxX*1.05,1));
+  const axisYMax=niceCeil(Math.max(dMaxY*1.05,1));
   if(chart)chart.destroy();
   chart=new Chart(document.getElementById('mainChart'),{
     type:'scatter',data:{datasets:ds},
@@ -292,8 +298,8 @@ function rebuildChart(){
         legend:{display:false},
         zoom:{
           zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'xy',
-            onZoomComplete(){const btn=document.getElementById('resetZoomBtn');btn.style.background='#fff8e8';btn.style.borderColor='#f90';}},
-          pan:{enabled:true,mode:'xy'},
+            onZoomComplete(){userZoomed=true;const btn=document.getElementById('resetZoomBtn');btn.style.background='#fff8e8';btn.style.borderColor='#f90';}},
+          pan:{enabled:true,mode:'xy',onPanComplete(){userZoomed=true;const btn=document.getElementById('resetZoomBtn');btn.style.background='#fff8e8';btn.style.borderColor='#f90';}},
         },
         tooltip:{callbacks:{label(ctx){
         if(ctx.dataset.label==='回帰直線'){
@@ -311,8 +317,8 @@ function rebuildChart(){
         return `${ctx.dataset.label}${dp}${fStr}${kStr}：${MODE_LABEL[mode]} ${ctx.parsed.x.toLocaleString()}千円 / 売上 ${ctx.parsed.y.toLocaleString()}千円（${MODE_RATE[mode]} ${rate}）`;
       }}}},
       scales:{
-        x:{title:{display:true,text:xLabel},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}},
-        y:{title:{display:true,text:'売上（千円）'},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}}
+        x:{min:0,max:axisXMax,title:{display:true,text:xLabel},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}},
+        y:{min:0,max:axisYMax,title:{display:true,text:'売上（千円）'},ticks:{callback:v=>v.toLocaleString()},grid:{color:'rgba(0,0,0,0.06)'}}
       }}
   });
   if(savedZoom){
@@ -341,7 +347,7 @@ function showTab(t,btn){
   ['dashboard-section','chart-section','calc-section','monthly-section','ranking-section','extra-sections'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.style.display='none';
   });
-  if(t==='dashboard'){document.getElementById('dashboard-section').style.display='block';if(typeof renderDashboardHome==='function')renderDashboardHome();return;}
+  if(t==='dashboard'){document.getElementById('dashboard-section').style.display='flex';if(typeof renderDashboardHome==='function')renderDashboardHome();return;}
   if(t==='calc'){document.getElementById('calc-section').style.display='block';return;}
   if(t==='monthly'){const ms=document.getElementById('monthly-section');ms.style.display='flex';ms.style.flexDirection='column';renderMonthly();return;}
   if(t==='ranking'){const rs=document.getElementById('ranking-section');rs.style.display='flex';rs.style.flexDirection='column';renderRanking();return;}
@@ -371,9 +377,8 @@ function updateCalcEqs(){
 
 function resetZoom(){
   if(chart){
-    chart.scales.x.options.min=undefined; chart.scales.x.options.max=undefined;
-    chart.scales.y.options.min=undefined; chart.scales.y.options.max=undefined;
-    chart.resetZoom();
+    userZoomed=false;
+    rebuildChart();
     const btn=document.getElementById('resetZoomBtn');
     btn.style.background='#fff'; btn.style.borderColor='#ddd';
   }
@@ -579,7 +584,7 @@ function getStoreAvgs(){
   return Object.values(map).filter(r=>r.cnt>0).map(r=>({
     ...r,
     as:r.s/r.cnt, ac:r.c/r.cnt, al:r.l/r.cnt, aj:r.j/r.cnt,
-    cr:r.c/r.s, lr:r.l/r.s, jr:r.j/r.s
+    cr:r.c/r.s, lr:r.l/r.s, jr:r.j/r.s, opr:r.op/r.s
   }));
 }
 
