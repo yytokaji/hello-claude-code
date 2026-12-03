@@ -135,7 +135,6 @@ function onFilterChange(){
   if(!activeTab) return;
   const label=activeTab.textContent.trim();
   if(label==='月次データ') renderMonthly();
-  else if(label==='ランキング') renderRanking();
   else if(label==='ダッシュボード'){ if(typeof renderDashboardHome==='function') renderDashboardHome(); }
   else if(['季節性','経年トレンド','予実比較','バブル','費用構成'].includes(label)){
     if(currentExtraMode) renderExtra(currentExtraMode);
@@ -344,13 +343,12 @@ function toggleSidebar(){
 function showTab(t,btn){
   document.querySelectorAll('.tab').forEach(b=>b.classList.remove('active'));
   btn.classList.add('active');
-  ['dashboard-section','chart-section','calc-section','monthly-section','ranking-section','extra-sections'].forEach(id=>{
+  ['dashboard-section','chart-section','calc-section','monthly-section','extra-sections'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.style.display='none';
   });
   if(t==='dashboard'){document.getElementById('dashboard-section').style.display='flex';if(typeof renderDashboardHome==='function')renderDashboardHome();return;}
   if(t==='calc'){document.getElementById('calc-section').style.display='block';return;}
   if(t==='monthly'){const ms=document.getElementById('monthly-section');ms.style.display='flex';ms.style.flexDirection='column';renderMonthly();return;}
-  if(t==='ranking'){const rs=document.getElementById('ranking-section');rs.style.display='flex';rs.style.flexDirection='column';renderRanking();return;}
   if(['seasonal','trend','compare','bubble','coststack'].includes(t)){
     const es=document.getElementById('extra-sections');
     es.style.display='flex'; es.style.flexDirection='column';
@@ -385,6 +383,43 @@ function resetZoom(){
 }
 
 function fmt(n){return isFinite(n)&&n>-1e8?Math.round(n).toLocaleString()+' 千円':'- 千円';}
+// 計算機: 手入力とスライダーを相互に同期する
+function calcInput(id,fn){ const rg=document.getElementById(id+'Rg'); if(rg) rg.value=document.getElementById(id).value; fn(); }
+function calcSlide(id,fn){ document.getElementById(id).value=document.getElementById(id+'Rg').value; fn(); }
+// スライダーのドラッグを自前で制御する。Edge等で「ボタンを離したのにドラッグ状態が残り、
+// 触れただけで動く／途中で止まる」ことがあるため、ボタンが押されている間だけ値を更新し、離れたら必ず終了する。
+function initCalcSliders(){
+  document.querySelectorAll('.calc-slider').forEach(rg=>{
+    let dragging=false;
+    const apply=e=>{
+      const r=rg.getBoundingClientRect();
+      const thumb=16*(rg.offsetWidth?r.width/rg.offsetWidth:1);
+      const min=+rg.min, max=+rg.max, step=+rg.step||1;
+      let f=(e.clientX-r.left-thumb/2)/Math.max(1,r.width-thumb);
+      f=Math.min(1,Math.max(0,f));
+      const v=Math.round((min+f*(max-min))/step)*step;
+      if(String(v)!==rg.value){ rg.value=v; rg.dispatchEvent(new Event('input',{bubbles:true})); }
+    };
+    const end=e=>{
+      if(!dragging)return; dragging=false;
+      try{ rg.releasePointerCapture(e.pointerId); }catch(_){}
+    };
+    rg.addEventListener('pointerdown',e=>{
+      if(e.button!==0)return;
+      e.preventDefault(); rg.focus(); dragging=true;
+      try{ rg.setPointerCapture(e.pointerId); }catch(_){}
+      apply(e);
+    });
+    rg.addEventListener('pointermove',e=>{
+      if(!dragging)return;
+      if(!(e.buttons&1)){ end(e); return; } // ボタンが離れているのに状態が残っていたら終了
+      apply(e);
+    });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(t=>rg.addEventListener(t,end));
+    rg.addEventListener('blur',()=>{dragging=false;});
+  });
+}
+initCalcSliders();
 function calcS(){
   const rc=currentReg.cost,rl=currentReg.labor,rj=currentReg.jimu; if(!rc||!rl)return;
   const s=+document.getElementById('sIn').value||0;
@@ -414,14 +449,25 @@ function calcJ(){
 
 // ---- テーブル共通 ----
 function initTableSelects(){
-  ['monthlyYear','rankYear'].forEach(id=>{
+  ['monthlyYear'].forEach(id=>{
     const sel=document.getElementById(id);
     YEARS.forEach(y=>{const o=document.createElement('option');o.value=y;o.textContent=y+'年度';sel.appendChild(o);});
   });
-  ['monthlyMonth','rankMonth'].forEach(id=>{
+  ['monthlyMonth'].forEach(id=>{
     const sel=document.getElementById(id);
     MONTHS_ALL.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=m;sel.appendChild(o);});
   });
+  // 月次データの既定表示は、データのある最新の年度・月（年度は7月始まりなので、年度→月順の位置で比較）
+  let ly=null, lm=-1;
+  DATA.forEach(d=>d.p.forEach(p=>{
+    if(!(p[0]>0)) return;
+    const mi=MONTHS_ALL.indexOf(p[4]); if(mi<0) return;
+    if(ly===null||p[3]>ly||(p[3]===ly&&mi>lm)){ ly=p[3]; lm=mi; }
+  }));
+  if(ly!==null){
+    document.getElementById('monthlyYear').value=String(ly);
+    document.getElementById('monthlyMonth').value=MONTHS_ALL[lm];
+  }
 }
 
 function getTableData(yearSel, monthSel){
@@ -442,31 +488,36 @@ function getTableData(yearSel, monthSel){
 function fmtN(n){return Math.round(n).toLocaleString();}
 function fmtPct(n,d){return d>0?(n/d*100).toFixed(1)+'%':'-';}
 
-// ---- 月次データ ----
+// ---- 月次データ（順位付き） ----
 function renderMonthly(){
   const yr=document.getElementById('monthlyYear').value;
   const mo=document.getElementById('monthlyMonth').value;
-  const sort=document.getElementById('monthlySort').value;
+  const metric=document.getElementById('monthlyMetric').value;
+  const order=document.getElementById('monthlyOrder').value;
   let rows=getTableData(yr,mo);
 
-  rows.sort((a,b)=>{
-    if(sort==='store') return a.n.localeCompare(b.n,'ja');
-    if(sort==='sales_desc') return b.s-a.s;
-    if(sort==='sales_asc') return a.s-b.s;
-    if(sort==='cost_rate_desc') return (b.c/b.s)-(a.c/a.s);
-    if(sort==='cost_rate_asc') return (a.c/a.s)-(b.c/b.s);
-    const profA=a.s-a.c-a.l-a.j, profB=b.s-b.c-b.l-b.j;
-    if(sort==='profit_desc') return profB-profA;
-    if(sort==='profit_asc') return profA-profB;
+  const getMetric=(r)=>{
+    if(metric==='sales') return r.s;
+    if(metric==='profit') return r.op;
+    if(metric==='cost_rate') return r.s>0?r.c/r.s:0;
+    if(metric==='labor_rate') return r.s>0?r.l/r.s:0;
     return 0;
-  });
+  };
+  const ranked=metric!=='store';
+  if(ranked) rows.sort((a,b)=>order==='desc'?getMetric(b)-getMetric(a):getMetric(a)-getMetric(b));
+  else rows.sort((a,b)=>order==='desc'?b.n.localeCompare(a.n,'ja'):a.n.localeCompare(b.n,'ja'));
 
   const isTotal=(yr==='all'||mo==='all'||rows.some(r=>r.cnt>1));
   const unit=isTotal?'千円（合計）':'千円';
+  // 並び替えに使った指標の列を強調する
+  const colOf={sales:'s',profit:'op',cost_rate:'cr',labor_rate:'lr'};
+  const emph=k=>colOf[metric]===k?';font-weight:600;color:#1a6dc4':'';
 
   document.getElementById('monthlyHead').innerHTML=`<tr>
+    <th style="${TH_STYLE}">順位</th>
     <th style="${TH_LSTYLE}">店舗</th>
     <th style="${TH_LSTYLE}">課</th>
+    <th style="${TH_LSTYLE}">施設種別</th>
     <th style="${TH_STYLE}">売上(${unit})</th>
     <th style="${TH_STYLE}">製造原価(${unit})</th>
     <th style="${TH_STYLE}">原価率</th>
@@ -478,84 +529,34 @@ function renderMonthly(){
     ${isTotal?`<th style="${TH_STYLE}">集計月数</th>`:''}
   </tr>`;
 
-  const tot={s:0,c:0,l:0,j:0,cnt:0};
-  rows.forEach(r=>{tot.s+=r.s;tot.c+=r.c;tot.l+=r.l;tot.j+=r.j;tot.cnt+=r.cnt;});
+  const tot={s:0,c:0,l:0,j:0,op:0,cnt:0};
+  rows.forEach(r=>{tot.s+=r.s;tot.c+=r.c;tot.l+=r.l;tot.j+=r.j;tot.op+=r.op;tot.cnt+=r.cnt;});
 
-  const makeRow=(r,isTot=false)=>{
+  const makeRow=(r,i,isTot=false)=>{
     const prof=r.op;
-    const bg=isTot?'background:#f0f4ff;font-weight:600;':'';
+    const bg=isTot?'background:#f0f4ff;font-weight:600;':(i%2?'background:#fafafa;':'');
+    const medal=!isTot&&ranked?(i===0?'🥇':i===1?'🥈':i===2?'🥉':''):'';
+    const rankTxt=isTot?'':(ranked?(medal+(i+1)):'-');
+    const rankStyle=!isTot&&ranked&&i<3?';font-weight:700':'';
     return `<tr style="${bg}">
+      <td style="${TD}${rankStyle}">${rankTxt}</td>
       <td style="${TD_L}">${isTot?'【合計】':r.n}</td>
       <td style="${TD_L}"><span style="color:${KA_COLOR[r.k]||'#888'};font-weight:600">${r.k||''}</span></td>
-      <td style="${TD}">${fmtN(r.s)}</td>
+      <td style="${TD_L};font-size:11px">${isTot?'':(r.f.join('・')||'-')}</td>
+      <td style="${TD}${emph('s')}">${fmtN(r.s)}</td>
       <td style="${TD}">${fmtN(r.c)}</td>
-      <td style="${TD}">${fmtPct(r.c,r.s)}</td>
+      <td style="${TD}${emph('cr')}">${fmtPct(r.c,r.s)}</td>
       <td style="${TD}">${fmtN(r.l)}</td>
-      <td style="${TD}">${fmtPct(r.l,r.s)}</td>
+      <td style="${TD}${emph('lr')}">${fmtPct(r.l,r.s)}</td>
       <td style="${TD}">${fmtN(r.j)}</td>
-      <td style="${TD}" style="color:${prof>=0?'#2c7a2c':'#c0392b'}">${fmtN(prof)}</td>
+      <td style="${TD};color:${prof>=0?'#2c7a2c':'#c0392b'}${emph('op')}">${fmtN(prof)}</td>
       <td style="${TD}">${fmtPct(prof,r.s)}</td>
       ${isTotal?`<td style="${TD}">${r.cnt}</td>`:''}
     </tr>`;
   };
 
   document.getElementById('monthlyBody').innerHTML=
-    rows.map(r=>makeRow(r)).join('')+makeRow({...tot,n:'合計',k:'',f:[]},true);
-}
-
-// ---- ランキング ----
-function renderRanking(){
-  const yr=document.getElementById('rankYear').value;
-  const mo=document.getElementById('rankMonth').value;
-  const metric=document.getElementById('rankMetric').value;
-  const order=document.getElementById('rankOrder').value;
-  let rows=getTableData(yr,mo);
-
-  const getMetric=(r)=>{
-    if(metric==='sales') return r.s;
-    if(metric==='profit') return r.op;
-    if(metric==='cost_rate') return r.s>0?r.c/r.s:0;
-    if(metric==='labor_rate') return r.s>0?r.l/r.s:0;
-    return 0;
-  };
-  rows.sort((a,b)=>order==='desc'?getMetric(b)-getMetric(a):getMetric(a)-getMetric(b));
-
-  const metricLabel={'sales':'売上','profit':'営業損益','cost_rate':'原価率','labor_rate':'労務費率'}[metric];
-  const isPct=metric==='cost_rate'||metric==='labor_rate';
-
-  document.getElementById('rankingHead').innerHTML=`<tr>
-    <th style="${TH_STYLE}">順位</th>
-    <th style="${TH_LSTYLE}">店舗</th>
-    <th style="${TH_LSTYLE}">課</th>
-    <th style="${TH_LSTYLE}">施設種別</th>
-    <th style="${TH_STYLE}">${metricLabel}</th>
-    <th style="${TH_STYLE}">売上(千円)</th>
-    <th style="${TH_STYLE}">製造原価(千円)</th>
-    <th style="${TH_STYLE}">原価率</th>
-    <th style="${TH_STYLE}">労務費(千円)</th>
-    <th style="${TH_STYLE}">労務費率</th>
-    <th style="${TH_STYLE}">営業損益(千円)</th>
-  </tr>`;
-
-  document.getElementById('rankingBody').innerHTML=rows.map((r,i)=>{
-    const val=getMetric(r);
-    const prof=r.op;
-    const medal=i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
-    const rankColor=i<3?'font-weight:700':'';
-    return `<tr style="${i%2?'background:#fafafa':''}">
-      <td style="${TD};${rankColor}">${medal}${i+1}</td>
-      <td style="${TD_L}">${r.n}</td>
-      <td style="${TD_L}"><span style="color:${KA_COLOR[r.k]||'#888'};font-weight:600">${r.k||''}</span></td>
-      <td style="${TD_L}" style="font-size:11px">${r.f.join('・')||'-'}</td>
-      <td style="${TD};font-weight:600;color:#1a6dc4">${isPct?fmtPct(val*r.s,r.s):fmtN(val)}</td>
-      <td style="${TD}">${fmtN(r.s)}</td>
-      <td style="${TD}">${fmtN(r.c)}</td>
-      <td style="${TD}">${fmtPct(r.c,r.s)}</td>
-      <td style="${TD}">${fmtN(r.l)}</td>
-      <td style="${TD}">${fmtPct(r.l,r.s)}</td>
-      <td style="${TD}" style="color:${prof>=0?'#2c7a2c':'#c0392b'}">${fmtN(prof)}</td>
-    </tr>`;
-  }).join('');
+    rows.map((r,i)=>makeRow(r,i)).join('')+makeRow({...tot,n:'合計',k:'',f:[]},0,true);
 }
 
 let extraChart=null, currentExtraMode=null;
@@ -609,8 +610,12 @@ function renderSeasonal(){
     }
   });
   const avg=arr=>arr.length?arr.reduce((a,b)=>a+b)/arr.length:null;
-  const datasets=[...YEARS.filter(y=>selectedYears.has(y)).map((y,i)=>({
-    label:y+'年度',
+  // 既定表示は「最新年度」と「全年度平均」のみ。他の年度は凡例クリックで表示できる。
+  const shownYears=YEARS.filter(y=>selectedYears.has(y));
+  const withData=shownYears.filter(y=>MONTHS_ALL.some(m=>byYrMo[y][m].length));
+  const latestYear=withData.length?withData[withData.length-1]:null; // データのある最新年度
+  const datasets=[...shownYears.map((y,i)=>({
+    label:y+'年度',hidden:y!==latestYear,
     data:MONTHS_ALL.map(m=>avg(byYrMo[y][m])),
     borderColor:YEARLY_COLORS[i%7]+'CC',backgroundColor:'transparent',
     borderWidth:1.5,pointRadius:3,tension:0.3,spanGaps:true

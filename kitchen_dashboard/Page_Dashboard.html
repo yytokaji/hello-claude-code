@@ -28,7 +28,6 @@
         <button class="tab" onclick="showTab('jimu',this)">事務消耗品費 × 売上</button>
         <button class="tab" onclick="showTab('calc',this)">計算機</button>
         <button class="tab" onclick="showTab('monthly',this)">月次データ</button>
-        <button class="tab" onclick="showTab('ranking',this)">ランキング</button>
         <button class="tab" onclick="showTab('seasonal',this)">季節性</button>
         <button class="tab" onclick="showTab('trend',this)">経年トレンド</button>
       </div>
@@ -52,7 +51,8 @@
     <div class="calc-section" id="calc-section">
       <div class="calc-card">
         <h3>売上 → 各費用を予測</h3>
-        <div class="input-row"><label>売上</label><input type="number" id="sIn" value="2500" step="10" oninput="calcS()"><span class="unit">千円</span></div>
+        <div class="input-row"><label>売上</label><input type="number" id="sIn" value="2500" min="0" step="10" oninput="calcInput('sIn',calcS)"><span class="unit">千円</span></div>
+        <input type="range" class="calc-slider" id="sInRg" min="0" max="10000" step="10" value="2500" oninput="calcSlide('sIn',calcS)" aria-label="売上">
         <div class="result-row">
           <div class="result-box"><div class="result-label">予測 製造原価</div><div class="result-val" id="oC">-</div></div>
           <div class="result-box"><div class="result-label">予測 労務費</div><div class="result-val" id="oL">-</div></div>
@@ -63,7 +63,8 @@
       </div>
       <div class="calc-card">
         <h3>製造原価 → 必要な売上を逆算</h3>
-        <div class="input-row"><label>製造原価</label><input type="number" id="cIn" value="1200" step="10" oninput="calcC()"><span class="unit">千円</span></div>
+        <div class="input-row"><label>製造原価</label><input type="number" id="cIn" value="1200" min="0" step="10" oninput="calcInput('cIn',calcC)"><span class="unit">千円</span></div>
+        <input type="range" class="calc-slider" id="cInRg" min="0" max="3000" step="10" value="1200" oninput="calcSlide('cIn',calcC)" aria-label="製造原価">
         <div class="result-row">
           <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSC">-</div></div>
           <div class="result-box"><div class="result-label">原価率</div><div class="result-val" id="oRC">-</div></div>
@@ -72,7 +73,8 @@
       </div>
       <div class="calc-card">
         <h3>労務費 → 必要な売上を逆算</h3>
-        <div class="input-row"><label>労務費</label><input type="number" id="lIn" value="800" step="10" oninput="calcL()"><span class="unit">千円</span></div>
+        <div class="input-row"><label>労務費</label><input type="number" id="lIn" value="800" min="0" step="10" oninput="calcInput('lIn',calcL)"><span class="unit">千円</span></div>
+        <input type="range" class="calc-slider" id="lInRg" min="0" max="2500" step="10" value="800" oninput="calcSlide('lIn',calcL)" aria-label="労務費">
         <div class="result-row">
           <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSL">-</div></div>
           <div class="result-box"><div class="result-label">労務費率</div><div class="result-val" id="oRL">-</div></div>
@@ -81,7 +83,8 @@
       </div>
       <div class="calc-card">
         <h3>事務消耗品費 → 必要な売上を逆算</h3>
-        <div class="input-row"><label>事務消耗品費</label><input type="number" id="jIn" value="100" step="10" oninput="calcJ()"><span class="unit">千円</span></div>
+        <div class="input-row"><label>事務消耗品費</label><input type="number" id="jIn" value="100" min="0" step="10" oninput="calcInput('jIn',calcJ)"><span class="unit">千円</span></div>
+        <input type="range" class="calc-slider" id="jInRg" min="0" max="600" step="10" value="100" oninput="calcSlide('jIn',calcJ)" aria-label="事務消耗品費">
         <div class="result-row">
           <div class="result-box"><div class="result-label">必要な売上</div><div class="result-val" id="oSJ">-</div></div>
           <div class="result-box"><div class="result-label">事務消耗品費率</div><div class="result-val" id="oRJ">-</div></div>
@@ -105,44 +108,10 @@
           </select>
         </div>
         <div style="display:flex;align-items:center;gap:6px">
-          <label style="font-size:13px;color:#555">並び替え</label>
-          <select id="monthlySort" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
-            <option value="store">店舗名</option>
-            <option value="sales_desc">売上 ↓</option>
-            <option value="sales_asc">売上 ↑</option>
-            <option value="cost_rate_desc">原価率 ↓</option>
-            <option value="cost_rate_asc">原価率 ↑</option>
-            <option value="profit_desc">利益 ↓</option>
-            <option value="profit_asc">利益 ↑</option>
-          </select>
-        </div>
-      </div>
-      <div style="overflow-x:auto;overflow-y:auto;max-height:calc(var(--vh) - 240px)">
-        <table id="monthlyTable" style="width:100%;border-collapse:collapse;font-size:13px">
-          <thead id="monthlyHead"></thead>
-          <tbody id="monthlyBody"></tbody>
-        </table>
-      </div>
-    </div>
-
-    <div class="table-section" id="ranking-section">
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
-        <div style="display:flex;align-items:center;gap:6px">
-          <label style="font-size:13px;color:#555">年度</label>
-          <select id="rankYear" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
-            <option value="all">全年度</option>
-          </select>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <label style="font-size:13px;color:#555">月</label>
-          <select id="rankMonth" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
-            <option value="all">全月</option>
-          </select>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px">
           <label style="font-size:13px;color:#555">指標</label>
-          <select id="rankMetric" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
-            <option value="sales">売上</option>
+          <select id="monthlyMetric" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+            <option value="store">店舗名</option>
+            <option value="sales" selected>売上</option>
             <option value="profit">営業損益</option>
             <option value="cost_rate">原価率</option>
             <option value="labor_rate">労務費率</option>
@@ -150,16 +119,16 @@
         </div>
         <div style="display:flex;align-items:center;gap:6px">
           <label style="font-size:13px;color:#555">順</label>
-          <select id="rankOrder" onchange="renderRanking()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
+          <select id="monthlyOrder" onchange="renderMonthly()" style="padding:4px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px">
             <option value="desc">高い順</option>
             <option value="asc">低い順</option>
           </select>
         </div>
       </div>
       <div style="overflow-x:auto;overflow-y:auto;max-height:calc(var(--vh) - 240px)">
-        <table id="rankingTable" style="width:100%;border-collapse:collapse;font-size:13px">
-          <thead id="rankingHead"></thead>
-          <tbody id="rankingBody"></tbody>
+        <table id="monthlyTable" style="width:100%;border-collapse:collapse;font-size:13px">
+          <thead id="monthlyHead"></thead>
+          <tbody id="monthlyBody"></tbody>
         </table>
       </div>
     </div>
