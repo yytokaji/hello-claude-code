@@ -1,5 +1,9 @@
 <div class="sidebar hidden" id="sidebar">
   <div class="sb-title">年度</div>
+  <div class="ctrl-row">
+    <button class="ctrl-btn" onclick="selectAllYears()">全選択</button>
+    <button class="ctrl-btn" onclick="clearAllYears()">全解除</button>
+  </div>
   <div class="year-wrap" id="yearBtns"></div>
 
   <div class="sb-title">月フィルター</div>
@@ -13,7 +17,7 @@
   <div id="kaList"></div>
 
   <div class="sb-title">施設種別フィルター</div>
-  <div class="ftype-note">チェックした種別<b>のみ</b>に〇がある店舗を表示<br>複数チェック→その組合せのみ<br>（未チェック時は全店表示）</div>
+  <div class="ftype-note">選択した区分に<b>ちょうど当てはまる</b>店舗のみ表示<br>複数選択→いずれかに該当する店舗<br>（未選択時は全店表示）</div>
   <div id="ftypeList"></div>
   <div class="shape-legend" style="margin-top:6px">
     <span>●<span>看多機なし</span></span>

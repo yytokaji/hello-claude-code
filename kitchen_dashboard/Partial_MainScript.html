@@ -4,6 +4,12 @@
 const COLORS=['#1f77b4','#ff7f0e','#2ca02c','#d62728','#9467bd','#8c564b','#e377c2','#7f7f7f','#bcbd22','#17becf','#aec7e8','#ffbb78','#98df8a','#ff9896','#c5b0d5','#c49c94','#f7b6d2','#c7c7c7','#dbdb8d','#9edae5','#393b79','#637939','#8c6d31','#843c39','#7b4173','#3182bd','#e6550d','#31a354','#756bb1','#636363','#6baed6','#fd8d3c','#74c476','#9e9ac8','#969696','#9ecae1','#fdae6b','#a1d99b','#bcbddc','#bdbdbd','#c6dbef'];
 const YEARS=BOOT.years;
 const FTYPES=BOOT.ftypes;
+// 施設種別フィルターの選択肢。各選択肢は「その種別だけを持つ店舗」（完全一致）を表す。
+const FTYPE_OPTIONS=[
+  {label:'サ高住',types:['サ高住']},
+  {label:'サ高住・看多機',types:['サ高住','看多機']},
+  {label:'サ高住・自立型',types:['サ高住','自立型']}
+];
 const KA_LIST=BOOT.kaList;
 const MONTHS_ALL=BOOT.monthsAll;
 const KA_COLOR=BOOT.kaColor;
@@ -24,7 +30,7 @@ let userZoomed=false, zoomMode=null; // ユーザーが手動で拡大/移動し
 let currentReg={cost:null,labor:null,jimu:null};
 const selectedStores=new Set(DATA.map(d=>d.n));
 const selectedYears=new Set(YEARS);
-const checkedFtypes=new Set(); // チェックなし=全店表示
+const checkedFtypes=new Set(); // 選択中の施設種別区分（FTYPE_OPTIONSのlabel）。なし=全店表示
 const selectedMonths=new Set(MONTHS_ALL); // 全月選択
 const selectedKa=new Set(KA_LIST); // 全課選択
 
@@ -93,13 +99,12 @@ function getRegPoints(){
 }
 
 // 施設種別フィルター判定
-// チェックした種別をすべて持ち、かつチェックしていない種別を持たない店舗のみ表示
-// 未チェック時は全店表示
+// 選択した区分のいずれかに「ちょうど当てはまる」店舗（その種別だけを持つ店舗）のみ表示
+// 未選択時は全店表示
 function facilityMatch(d){
   if(checkedFtypes.size===0) return true;
-  if(![...checkedFtypes].every(f=>d.f.includes(f))) return false;
-  const unchecked=FTYPES.filter(f=>!checkedFtypes.has(f));
-  return !unchecked.some(f=>d.f.includes(f));
+  return FTYPE_OPTIONS.some(o=>checkedFtypes.has(o.label)
+    && d.f.length===o.types.length && o.types.every(t=>d.f.includes(t)));
 }
 
 // 店舗表示判定（店舗チェック＋課＋施設種別）
@@ -164,12 +169,14 @@ function buildYearBtns(){
     el.appendChild(b);
   });
 }
+function selectAllYears(){YEARS.forEach(y=>{selectedYears.add(y);const b=document.getElementById('yb'+y);if(b)b.className='year-btn on';});onFilterChange();}
+function clearAllYears(){YEARS.forEach(y=>{selectedYears.delete(y);const b=document.getElementById('yb'+y);if(b)b.className='year-btn';});onFilterChange();}
 
 function buildFtypeList(){
   const el=document.getElementById('ftypeList');
-  FTYPES.forEach(f=>{
+  FTYPE_OPTIONS.forEach((o,i)=>{
     const div=document.createElement('div'); div.className='ftype-item';
-    div.innerHTML=`<input type="checkbox" id="ft_${f}" onchange="toggleFtype('${f}',this.checked)"><label class="ftype-label" for="ft_${f}">${f}</label>`;
+    div.innerHTML=`<input type="checkbox" id="ft_${i}" onchange="toggleFtype('${o.label}',this.checked)"><label class="ftype-label" for="ft_${i}">${o.label}</label>`;
     el.appendChild(div);
   });
 }
@@ -254,7 +261,7 @@ function buildStats(reg){
   const lbl=MODE_LABEL[mode];
   const eq=reg?`売上 = ${(1/reg.slope).toFixed(2)} × ${lbl} ${reg.intercept>=0?'−':'+'} ${Math.abs(Math.round(-reg.intercept/reg.slope)).toLocaleString()}`:'データなし';
   const yrs=[...selectedYears].sort().join('・')+'年度';
-  const ftStr=checkedFtypes.size>0?` [${[...checkedFtypes].join('・')}]`:'';
+  const ftStr=checkedFtypes.size>0?` [${[...checkedFtypes].join('／')}]`:'';
   const kaStr=selectedKa.size<KA_LIST.length?` ${[...selectedKa].sort().join('・')}`:'';
   const total=getRegPoints().length;
   document.getElementById('statsRow').innerHTML=`
