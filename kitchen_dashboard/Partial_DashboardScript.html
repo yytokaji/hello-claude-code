@@ -106,6 +106,55 @@ function renderDashForecast(store){
   }).catch(err=>{ el.innerHTML=`<h3>翌月予測</h3><p style="color:#c0392b">${escapeHtml(err.message||String(err))}</p>`; });
 }
 
+// 翌月予測の赤い点に、水面に水滴が落ちたような波紋（広がりながら薄れる円）を重ねて描く。
+// 光り方: 'glow'=呼吸するグロー（ぼんやり光って脈打つ） / 'ripple'=水滴の波紋（輪が広がって消える）
+const FORECAST_FX='glow';
+const RIPPLE_PERIOD=5200, RIPPLE_RINGS=3, RIPPLE_MAX_R=40;
+const GLOW_PERIOD=5200, GLOW_MIN_R=12, GLOW_MAX_R=30;
+// OSの「視覚効果を減らす」設定に関わらず動かす（小さな装飾で、動かすことが目的の表示のため）
+let dashRippleRaf=null;
+const forecastRipplePlugin={
+  id:'forecastRipple',
+  afterDatasetsDraw(chart){
+    const idx=chart.data.datasets.findIndex(d=>d.label==='翌月予測');
+    if(idx<0||!chart.isDatasetVisible(idx)) return;
+    const pt=chart.getDatasetMeta(idx).data[chart.data.labels.length-1];
+    if(!pt||pt.skip) return;
+    const ctx=chart.ctx, now=performance.now();
+    ctx.save();
+    if(FORECAST_FX==='glow'){
+      // 呼吸するグロー: 中心が濃く外側へにじんで消える光の玉が、ゆっくり大きく・明るく→小さく・暗くを繰り返す
+      const k=(1-Math.cos(2*Math.PI*now/GLOW_PERIOD))/2; // 0→1→0（滑らかな往復）
+      const R=GLOW_MIN_R+(GLOW_MAX_R-GLOW_MIN_R)*k, a=0.28+0.42*k;
+      const g=ctx.createRadialGradient(pt.x,pt.y,0,pt.x,pt.y,R);
+      g.addColorStop(0,'rgba(214,39,40,'+a+')');
+      g.addColorStop(0.45,'rgba(214,39,40,'+(a*0.45)+')');
+      g.addColorStop(1,'rgba(214,39,40,0)');
+      ctx.fillStyle=g; ctx.beginPath(); ctx.arc(pt.x,pt.y,R,0,Math.PI*2); ctx.fill();
+      ctx.restore();
+      return;
+    }
+    ctx.strokeStyle='#d62728'; ctx.fillStyle='#d62728';
+    for(let i=0;i<RIPPLE_RINGS;i++){
+      const ph=((now/RIPPLE_PERIOD)+i/RIPPLE_RINGS)%1;
+      const r=5+ph*RIPPLE_MAX_R, a=Math.pow(1-ph,1.6);
+      ctx.globalAlpha=a*0.18; ctx.beginPath(); ctx.arc(pt.x,pt.y,r,0,Math.PI*2); ctx.fill();   // 水面の淡い広がり
+      ctx.globalAlpha=a*0.8; ctx.lineWidth=0.6+1.8*(1-ph); ctx.beginPath(); ctx.arc(pt.x,pt.y,r,0,Math.PI*2); ctx.stroke(); // 波の輪
+    }
+    ctx.restore();
+  }
+};
+function stopDashRipple(){ if(dashRippleRaf){ cancelAnimationFrame(dashRippleRaf); dashRippleRaf=null; } }
+function startDashRipple(chart){
+  stopDashRipple();
+  const tick=()=>{
+    if(chart!==dashTrendChart||!chart.canvas||!chart.canvas.isConnected){ dashRippleRaf=null; return; } // グラフが作り直された/消えたら停止
+    if(chart.canvas.offsetParent!==null) chart.draw(); // タブが非表示の間は描画しない
+    dashRippleRaf=requestAnimationFrame(tick);
+  };
+  dashRippleRaf=requestAnimationFrame(tick);
+}
+
 // 売上推移: 直近3年（36か月）の実績（青）＋ 翌月予測（赤・破線）。fc は翌月予測（未取得なら省略）。
 const TREND_MONTHS=36;
 function renderDashTrend(store, fc){
@@ -125,14 +174,17 @@ function renderDashTrend(store, fc){
     datasets.push({label:'翌月予測',data:fcData,borderColor:'#d62728',backgroundColor:'#d62728',borderWidth:2,borderDash:[5,4],
       pointRadius:fcData.map((v,i)=>i===last?5:0),pointBackgroundColor:'#d62728',tension:0,fill:false});
   }
+  stopDashRipple();
   if(dashTrendChart) dashTrendChart.destroy();
   dashTrendChart=new Chart(document.getElementById('dashTrendCanvas'),{
     type:'line',
     data:{labels,datasets},
-    options:{responsive:true,maintainAspectRatio:false,
+    plugins:[forecastRipplePlugin],
+    options:{responsive:true,maintainAspectRatio:false,layout:{padding:{right:46,top:12}},
       plugins:{legend:{display:datasets.length>1,position:'top',labels:{font:{size:11}}}},
       scales:{y:{title:{display:true,text:'売上（千円）'},ticks:{callback:v=>v.toLocaleString()}}}}
   });
+  if(datasets.length>1) startDashRipple(dashTrendChart); // 予測点があるときだけ波紋を動かす
 }
 
 function renderDashCompare(store){
